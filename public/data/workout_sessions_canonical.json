@@ -157779,11 +157779,11 @@
         "elevation_m": 24.996,
         "workout_type": "Outdoor Running",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-11-28T12:07:40.513Z"
+        "synced_at": "2026-11-28T13:07:40.196Z"
       },
       "overlap_summary": null,
       "created_at": "2026-11-15T13:07:33.436734+00:00",
-      "updated_at": "2026-11-28T12:07:40.752465+00:00",
+      "updated_at": "2026-11-28T13:07:40.313665+00:00",
       "avg_hr": 138,
       "trimp": 44
     },
@@ -157815,11 +157815,11 @@
         "elevation_m": 246.562,
         "workout_type": "Outdoor Cycling",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-11-28T12:07:38.553Z"
+        "synced_at": "2026-11-28T13:07:38.319Z"
       },
       "overlap_summary": null,
       "created_at": "2026-11-22T01:07:33.236727+00:00",
-      "updated_at": "2026-11-28T12:07:38.707821+00:00",
+      "updated_at": "2026-11-28T13:07:38.448616+00:00",
       "avg_hr": 92,
       "trimp": 16
     },
@@ -157851,11 +157851,11 @@
         "elevation_m": 256.603,
         "workout_type": "Outdoor Cycling",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-11-28T12:07:39.563Z"
+        "synced_at": "2026-11-28T13:07:39.249Z"
       },
       "overlap_summary": null,
       "created_at": "2026-11-22T01:07:34.429323+00:00",
-      "updated_at": "2026-11-28T12:07:39.664936+00:00",
+      "updated_at": "2026-11-28T13:07:39.371503+00:00",
       "avg_hr": 100,
       "trimp": 19
     },
@@ -157887,11 +157887,11 @@
         "elevation_m": 259.039,
         "workout_type": "Outdoor Walking",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-11-28T12:07:37.616Z"
+        "synced_at": "2026-11-28T13:07:37.384Z"
       },
       "overlap_summary": null,
       "created_at": "2026-11-24T13:07:33.607362+00:00",
-      "updated_at": "2026-11-28T12:07:37.703606+00:00",
+      "updated_at": "2026-11-28T13:07:37.534308+00:00",
       "avg_hr": 84,
       "trimp": 11
     },
@@ -157923,11 +157923,11 @@
         "elevation_m": null,
         "workout_type": "Strength Training",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-11-28T12:07:36.659Z"
+        "synced_at": "2026-11-28T13:07:36.511Z"
       },
       "overlap_summary": null,
       "created_at": "2026-11-24T14:07:34.18669+00:00",
-      "updated_at": "2026-11-28T12:07:36.787041+00:00",
+      "updated_at": "2026-11-28T13:07:36.619126+00:00",
       "avg_hr": 85,
       "trimp": 32
     },
@@ -157959,11 +157959,11 @@
         "elevation_m": 244.946,
         "workout_type": "Outdoor Running",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-11-28T12:07:35.667Z"
+        "synced_at": "2026-11-28T13:07:35.498Z"
       },
       "overlap_summary": null,
       "created_at": "2026-11-24T23:07:34.639907+00:00",
-      "updated_at": "2026-11-28T12:07:35.888119+00:00",
+      "updated_at": "2026-11-28T13:07:35.613685+00:00",
       "avg_hr": 165,
       "trimp": 49
     },
@@ -157995,11 +157995,11 @@
         "elevation_m": 259.135,
         "workout_type": "Outdoor Walking",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-11-28T12:07:34.684Z"
+        "synced_at": "2026-11-28T13:07:34.368Z"
       },
       "overlap_summary": null,
       "created_at": "2026-11-25T14:07:34.220656+00:00",
-      "updated_at": "2026-11-28T12:07:34.873496+00:00",
+      "updated_at": "2026-11-28T13:07:34.614871+00:00",
       "avg_hr": 86,
       "trimp": 4
     },
@@ -158031,11 +158031,11 @@
         "elevation_m": null,
         "workout_type": "Strength Training",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-11-28T12:07:32.982Z"
+        "synced_at": "2026-11-28T13:07:32.559Z"
       },
       "overlap_summary": null,
       "created_at": "2026-11-25T15:07:33.49593+00:00",
-      "updated_at": "2026-11-28T12:07:33.7563+00:00",
+      "updated_at": "2026-11-28T13:07:33.401502+00:00",
       "avg_hr": 84,
       "trimp": 36
     }
