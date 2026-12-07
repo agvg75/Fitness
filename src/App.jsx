@@ -7023,7 +7023,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
       })
     })
     if (Object.keys(newFields).length) setFields(prev => mergeHydratedFields(prev, newFields))
-    if (Object.keys(newVariants).length) setVariants(prev => ({ ...prev, ...newVariants }))
+    if (Object.keys(newVariants).length) setVariants(prev => ({ ...newVariants, ...prev }))
   }, [])
 
   useEffect(() => {
