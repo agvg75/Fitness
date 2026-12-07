@@ -67,6 +67,7 @@ import { openPrimarySectionForSelectedDay } from './lib/schedulePresentation.js'
 import TrainingFocusBriefing from './components/TrainingFocusBriefing.jsx'
 import { proposeAdaptiveStrengthSession } from './lib/adaptiveStrengthSession.js'
 import { lastRecordedStrengthDate, activeComeback, proposeComeback } from './lib/comebackSchedule.js'
+import { GYM_DRAFT_KEY, readGymDraft, saveGymDraft, mergeHydratedFields } from './lib/gymDraft.js'
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -6813,7 +6814,10 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   const [sleepInputDate, setSleepInputDate] = useState(todayISO())
   const [sleepEntriesOpen, setSleepEntriesOpen] = useState(false)
   const [sleepInputHours, setSleepInputHours] = useState("")
-  const SESSION_DRAFT_KEY = "lift-session-draft-v1"
+  const SESSION_DRAFT_KEY = GYM_DRAFT_KEY
+  const [gymDraftReady, setGymDraftReady] = useState(false)
+  const [gymDraftWarning, setGymDraftWarning] = useState("")
+  const latestDraftPersistRef = useRef(null)
   const [inlineExForm, setInlineExForm] = useState(null)   // day | null
   const [inlineExName, setInlineExName] = useState("")
   const [exSuggestions, setExSuggestions] = useState([])
@@ -7018,7 +7022,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
         }
       })
     })
-    if (Object.keys(newFields).length) setFields(prev => ({ ...prev, ...newFields }))
+    if (Object.keys(newFields).length) setFields(prev => mergeHydratedFields(prev, newFields))
     if (Object.keys(newVariants).length) setVariants(prev => ({ ...prev, ...newVariants }))
   }, [])
 
@@ -8180,35 +8184,59 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     return out
   }
 
+  // Wait for auth before reading or writing account-owned drafts. The old
+  // mount-time effect could save the empty initial render over a valid draft.
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(SESSION_DRAFT_KEY)
-      if (!raw) return
-      const draft = JSON.parse(raw)
-      if (!draft || !draft.sessions) return
-      const age = Date.now() - (draft.savedAt || 0)
-      if (age < 7 * 24 * 60 * 60 * 1000) {
-        hydrateSessionStore(draft.sessions)
-        if (draft.activeDay) setActiveDay(draft.activeDay)
-        if (draft.sessionDate) setSessionDate(draft.sessionDate)
-      }
-    } catch {}
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+    const uid = session?.user?.id
+    if (!uid) {
+      setGymDraftReady(false)
+      return
+    }
+    setGymDraftReady(false)
+    const draft = readGymDraft(localStorage, uid)
+    if (draft) {
+      hydrateSessionStore(draft.sessions)
+      if (Array.isArray(draft.cardioEntries)) {
+        // Never accepted (the expected form is a map by day).
+      } else if (draft.cardioEntries && typeof draft.cardioEntries === "object") setCardioEntries(draft.cardioEntries)
+      if (draft.customExercises && typeof draft.customExercises === "object") setCustomExercises(draft.customExercises)
+      if (draft.customItems && typeof draft.customItems === "object") setCustomItems(draft.customItems)
+      if (draft.checkedItems && typeof draft.checkedItems === "object") setCheckedItems(draft.checkedItems)
+      if (draft.sessionRPE && typeof draft.sessionRPE === "object") setSessionRPE(draft.sessionRPE)
+      if (draft.pendingChecked && typeof draft.pendingChecked === "object") setPendingChecked(draft.pendingChecked)
+      if (typeof draft.pendingVenue === "string") setPendingVenue(draft.pendingVenue)
+      if (draft.activeDay && SDAYS.includes(draft.activeDay)) setActiveDay(draft.activeDay)
+      if (/^\\d{4}-\\d{2}-\\d{2}$/.test(String(draft.sessionDate || ""))) setSessionDate(draft.sessionDate)
+    }
+    setGymDraftReady(true)
+  }, [session?.user?.id, hydrateSessionStore])
 
   const persistCurrentSessionDraft = useCallback(() => {
-    try {
-      localStorage.setItem(SESSION_DRAFT_KEY, JSON.stringify({
-        sessions: buildSessionsStore(), savedAt: Date.now(), activeDay, sessionDate
-      }))
-      return true
-    } catch {
-      return false
-    }
-  }, [fields, variants, activeDay, sessionDate]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!gymDraftReady || !session?.user?.id) return false
+    const success = saveGymDraft(localStorage, {
+      sessions: buildSessionsStore(), activeDay, sessionDate, cardioEntries,
+      customExercises, customItems, checkedItems, sessionRPE, pendingChecked, pendingVenue,
+    }, session.user.id)
+    setGymDraftWarning(success ? "" : "Could not save your in-progress gym entries on this device. Check browser storage.")
+    return success
+  }, [gymDraftReady, session?.user?.id, fields, variants, activeDay, sessionDate,
+      cardioEntries, customExercises, customItems, checkedItems, sessionRPE, pendingChecked, pendingVenue])
 
   useEffect(() => {
-    persistCurrentSessionDraft()
-  }, [persistCurrentSessionDraft])
+    latestDraftPersistRef.current = persistCurrentSessionDraft
+    if (gymDraftReady) persistCurrentSessionDraft()
+  }, [persistCurrentSessionDraft, gymDraftReady])
+
+  useEffect(() => {
+    const flush = () => latestDraftPersistRef.current?.()
+    const onVisibility = () => { if (document.visibilityState === "hidden") flush() }
+    window.addEventListener("pagehide", flush)
+    document.addEventListener("visibilitychange", onVisibility)
+    return () => {
+      window.removeEventListener("pagehide", flush)
+      document.removeEventListener("visibilitychange", onVisibility)
+    }
+  }, [])
 
   const hasUnsavedSessionFields = useMemo(() => {
     const hasFieldValues = Object.values(fields || {}).some(field =>
@@ -8495,7 +8523,8 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
       if (Array.isArray(savedWorkouts?.value ?? savedWorkouts)) setStoredWorkouts(savedWorkouts?.value ?? savedWorkouts)
     }
 
-      try { localStorage.removeItem(SESSION_DRAFT_KEY) } catch {}
+      // Do not erase other days' unfinished draft entries after logging a session.
+      // The autosave effect will persist remaining editable fields.
       setPendingVenue(null)
       setPendingChecked({})
       setPendingOmissionDispositions({})
@@ -10205,6 +10234,9 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
               </div>
             </section>
           )}
+          <div role="status" style={{ color: gymDraftWarning ? "#f87171" : "#94a3b8", fontSize: 11, marginBottom: 9 }}>
+            {gymDraftWarning || (gymDraftReady ? "Workout inputs autosave on this device as you type, including when your phone sleeps. Not synced to other devices until logged." : "Waiting to restore your saved workout draft…")}
+          </div>
           <MissedWorkSuggestionsPreview preview={missedWorkPreview} />
 
           {/* Stretch */}
