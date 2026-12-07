@@ -7384,12 +7384,12 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
       } else if (ss && typeof ss === "object") {
         hydrateSessionStore(ss)
       }
-      if (ci && typeof ci === "object") setCustomItems(ci)
-      if (cx && typeof cx === "object") setCustomExercises(cx)
+      if (ci && typeof ci === "object") setCustomItems(prev => ({ ...ci, ...prev }))
+      if (cx && typeof cx === "object") setCustomExercises(prev => ({ ...cx, ...prev }))
       if (cr && typeof cr === "object" && !Array.isArray(cr)) setCustomExerciseRegistry(cr)
       if (so && typeof so === "object" && !Array.isArray(so)) setScheduleOverrides(so)
       if (tw && typeof tw === "object") setTendonEntries(tw)
-      if (ck && typeof ck === "object") setCheckedItems(ck)
+      if (ck && typeof ck === "object") setCheckedItems(prev => ({ ...ck, ...prev }))
     })()
   }, [getPendingKvWrite, hydrateSessionStore, session?.user?.id, supabase])
 
@@ -8206,7 +8206,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
       if (draft.pendingChecked && typeof draft.pendingChecked === "object") setPendingChecked(draft.pendingChecked)
       if (typeof draft.pendingVenue === "string") setPendingVenue(draft.pendingVenue)
       if (draft.activeDay && SDAYS.includes(draft.activeDay)) setActiveDay(draft.activeDay)
-      if (/^\\d{4}-\\d{2}-\\d{2}$/.test(String(draft.sessionDate || ""))) setSessionDate(draft.sessionDate)
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(draft.sessionDate || ""))) setSessionDate(draft.sessionDate)
     }
     setGymDraftReady(true)
   }, [session?.user?.id, hydrateSessionStore])
