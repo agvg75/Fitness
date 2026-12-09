@@ -158067,11 +158067,11 @@
         "elevation_m": 259.271,
         "workout_type": "Outdoor Running",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-12-09T20:07:37.422Z"
+        "synced_at": "2026-12-09T21:07:38.188Z"
       },
       "overlap_summary": null,
       "created_at": "2026-12-07T12:07:33.911858+00:00",
-      "updated_at": "2026-12-09T20:07:37.621074+00:00",
+      "updated_at": "2026-12-09T21:07:38.280948+00:00",
       "avg_hr": 126,
       "trimp": 14
     },
@@ -158103,11 +158103,11 @@
         "elevation_m": null,
         "workout_type": "Strength Training",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-12-09T20:07:36.282Z"
+        "synced_at": "2026-12-09T21:07:36.966Z"
       },
       "overlap_summary": null,
       "created_at": "2026-12-07T13:07:33.448609+00:00",
-      "updated_at": "2026-12-09T20:07:36.365597+00:00",
+      "updated_at": "2026-12-09T21:07:37.172498+00:00",
       "avg_hr": 114,
       "trimp": 42
     },
@@ -158139,11 +158139,11 @@
         "elevation_m": 243.108,
         "workout_type": "Outdoor Running",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-12-09T20:07:35.335Z"
+        "synced_at": "2026-12-09T21:07:36.130Z"
       },
       "overlap_summary": null,
       "created_at": "2026-12-08T23:07:33.343798+00:00",
-      "updated_at": "2026-12-09T20:07:35.488885+00:00",
+      "updated_at": "2026-12-09T21:07:36.263634+00:00",
       "avg_hr": 158,
       "trimp": 49
     },
@@ -158175,11 +158175,11 @@
         "elevation_m": 259.859,
         "workout_type": "Outdoor Running",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-12-09T20:07:34.063Z"
+        "synced_at": "2026-12-09T21:07:34.643Z"
       },
       "overlap_summary": null,
       "created_at": "2026-12-09T13:07:32.979696+00:00",
-      "updated_at": "2026-12-09T20:07:34.228606+00:00",
+      "updated_at": "2026-12-09T21:07:34.853367+00:00",
       "avg_hr": 143,
       "trimp": 15
     },
@@ -158211,11 +158211,11 @@
         "elevation_m": null,
         "workout_type": "Strength Training",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-12-09T20:07:32.293Z"
+        "synced_at": "2026-12-09T21:07:32.869Z"
       },
       "overlap_summary": null,
       "created_at": "2026-12-09T15:07:33.342885+00:00",
-      "updated_at": "2026-12-09T20:07:33.153991+00:00",
+      "updated_at": "2026-12-09T21:07:33.70877+00:00",
       "avg_hr": 100,
       "trimp": 21
     }
