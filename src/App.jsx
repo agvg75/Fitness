@@ -7742,12 +7742,12 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   }, [activeDay, fields, variants])
 
   // ── Checked items ──────────────────────────────────────────────────────
-  const checkKey = (day, section, idx) => `${day}_${section}_${idx}`
+  const checkKey = (day, section, idx) => section === "cardio" && (!CARDIO[day] || CARDIO[day].noCardio) ? `${sessionDate}_${day}_${section}_${idx}` : `${day}_${section}_${idx}`
   const getDefaultCheckedState = (section, day) => {
     if (section === "warmup" || section === "stretch" || section === "core") return false
     if (section === "tendon") return false
     if (section === "exercise") return true
-    if (section === "cardio") return !CARDIO[day]?.noCardio
+    if (section === "cardio") return !!CARDIO[day] && !CARDIO[day].noCardio
     return false
   }
   const isChecked = (day, section, idx) => {
@@ -7857,7 +7857,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     const entries = getCustomExercises(day)
     const regular = filterRenderableCustomExercises(entries.filter(e => !e.one_off_date), PLAN)
     const oneOff = filterRenderableCustomExercises(entries.filter(e => e.one_off_date === sessionDate), { [day]: PLAN[day] })
-    return [...regular, ...oneOff]
+    return [...regular.filter(e => !oneOff.some(o => o.id === e.id)), ...oneOff]
   }
 
   const openProgramPrompt = (exercise, day, registryEntry = null) => {
@@ -7969,7 +7969,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     persistScheduleOverrides(nextOverrides)
     const nextCustomExercises = {
       ...customExercises,
-      [activeDay]: getCustomExercises(activeDay).filter(item => String(item.id) !== String(exercise.id)),
+      [activeDay]: getCustomExercises(activeDay).filter(item => String(item.id) !== String(exercise.id) || (item.one_off_date && item.one_off_date !== sessionDate)),
     }
     setCustomExercises(nextCustomExercises)
     saveScheduleKey("wt-custom-exercises", nextCustomExercises)
@@ -8082,8 +8082,10 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   }
 
   // ── Cardio entries ─────────────────────────────────────────────────────
+  const cardioDraftKey = day => (!CARDIO[day] || CARDIO[day].noCardio) ? `${sessionDate}_${day}` : day
   const getCardioEntries = (day) => {
-    if (cardioEntries[day]?.length) return cardioEntries[day]
+    const key = cardioDraftKey(day)
+    if (cardioEntries[key]?.length) return cardioEntries[key]
     const cd = CARDIO[day] || { noCardio: true }
     if (cd.noCardio) return []
     const blankEntry = modality => ({ modality, duration: "", distance: "", calories: "", hr: "", hr1: "", hr2: "", notes: "" })
@@ -8096,7 +8098,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     setCardioEntries(prev => {
       const arr = [...getCardioEntries(day)]
       arr[idx] = { ...arr[idx], [fKey]: val }
-      return { ...prev, [day]: arr }
+      return { ...prev, [cardioDraftKey(day)]: arr }
     })
   }
 
@@ -8164,7 +8166,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     const prescribedMod = CARDIO[day]?.sessions?.[0]?.mod || CARDIO[day]?.mod || "run"
     setCardioEntries(prev => ({
       ...prev,
-      [day]: [
+      [cardioDraftKey(day)]: [
         ...getCardioEntries(day),
         { modality: prescribedMod, duration: "", distance: "", calories: "", hr: "", hr1: "", hr2: "", notes: "" }
       ]
@@ -8173,7 +8175,13 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 
   const removeCardioEntry = (day, idx) => {
     const arr = getCardioEntries(day).filter((_, i) => i !== idx)
-    setCardioEntries(prev => ({ ...prev, [day]: arr.length ? arr : undefined }))
+    setCardioEntries(prev => ({ ...prev, [cardioDraftKey(day)]: arr.length ? arr : undefined }))
+    if (!CARDIO[day] || CARDIO[day].noCardio) {
+      const next = { ...checkedItems }
+      for (let i = idx; i < arr.length; i++) next[checkKey(day, "cardio", i)] = isChecked(day, "cardio", i + 1)
+      delete next[checkKey(day, "cardio", arr.length)]
+      persistCheckedItems(next)
+    }
   }
 
   // ── Build session store ────────────────────────────────────────────────
@@ -10377,7 +10385,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           )}
           {hasMainProgram && (
             <div style={{ border: "0.5px solid #1a1a1a", borderRadius: 8, marginBottom: 10, overflow: "visible" }}>
-              {secHdr("main", "Main Program", "#185FA5", `${prog.exercises?.filter(ex => isChecked(activeDay, "exercise", ex.id)).length || 0}/${prog.exercises?.length || 0} selected`)}
+              {secHdr("main", prog.exercises?.length ? "Main Program" : "Unscheduled strength", "#185FA5", `${prog.exercises?.filter(ex => isChecked(activeDay, "exercise", ex.id)).length || 0}/${prog.exercises?.length || 0} selected`)}
               {openSections.main && (prog.exercises?.length || 0) > 0 && (
                 <div style={{ display: "flex", gap: 8, padding: "4px 14px 0", alignItems: "center" }}>
                   <button onClick={() => setReorderMode(m => !m)} style={{ background: reorderMode ? "#185FA5" : "none", border: "1px solid #2a2d45", borderRadius: 4, color: reorderMode ? "#fff" : "#94a3b8", fontSize: 11, cursor: "pointer", padding: "4px 10px", fontWeight: 700 }}>
@@ -10584,12 +10592,12 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           {prog.cooldown?.length > 0 && checklistSection(activeDay, "cooldown", prog.cooldown, "#6366f1", "Cooldown / Post-Run Stretch", "")}
 
           {/* Cardio */}
-          {(!CARDIO[activeDay] || CARDIO[activeDay].noCardio) && (
+          {(!CARDIO[activeDay] || CARDIO[activeDay].noCardio) && getCardioEntries(activeDay).length === 0 && (
             <button onClick={() => { addCardioEntry(activeDay); setOpenSections(prev => ({ ...prev, cardio: true })) }} style={{ width: "100%", marginBottom: 10, padding: 12, background: "#185FA5", color: "#fff", border: "none", borderRadius: 7, fontSize: 13, cursor: "pointer" }}>+ Add unscheduled cardio</button>
           )}
-          {(!CARDIO[activeDay]?.noCardio || getCardioEntries(activeDay).length > 0) && (
+          {((CARDIO[activeDay] && !CARDIO[activeDay].noCardio) || getCardioEntries(activeDay).length > 0) && (
             <div style={{ border: "0.5px solid #1a1a1a", borderRadius: 8, marginBottom: 16, overflow: "hidden" }}>
-              {secHdr("cardio", "Cardio", "#993C1D", "")}
+              {secHdr("cardio", CARDIO[activeDay]?.noCardio ? "Unscheduled cardio" : "Cardio", "#993C1D", "")}
               {openSections.cardio && cardioBlock(activeDay)}
             </div>
           )}
