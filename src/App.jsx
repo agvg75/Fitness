@@ -55,7 +55,6 @@ import {
   buildPrescribedPlanExercises,
   filterActivePlanFieldOverrides,
   filterRenderableCustomExercises,
-  isPlanDayRenderable,
   reorderActivePlanExercises,
 } from './lib/scheduleAuthority.js'
 import {
@@ -7854,7 +7853,12 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 
   // ── Custom exercises ───────────────────────────────────────────────────
   const getCustomExercises = (day) => customExercises[day] || []
-  const getRenderableCustomExercises = (day) => filterRenderableCustomExercises(getCustomExercises(day), PLAN)
+  const getRenderableCustomExercises = (day) => {
+    const entries = getCustomExercises(day)
+    const regular = filterRenderableCustomExercises(entries.filter(e => !e.one_off_date), PLAN)
+    const oneOff = filterRenderableCustomExercises(entries.filter(e => e.one_off_date === sessionDate), { [day]: PLAN[day] })
+    return [...regular, ...oneOff]
+  }
 
   const openProgramPrompt = (exercise, day, registryEntry = null) => {
     const entry = registryEntry || customExerciseRegistry?.[exercise?.id] || null
@@ -7873,6 +7877,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   }
 
   const addCustomExercise = (day) => {
+    setOpenSections(prev => ({ ...prev, main: true }))
     setInlineExForm(day)
     setInlineExName("")
     setExSuggestions([])
@@ -7897,13 +7902,14 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     const newEx = {
       id: stableId,
       n: exerciseName,
+      one_off_date: sessionDate,
       dbId: inlineExDbId || null,  // stored so guide panel works without fuzzy matching
       sets: String(lastValues?.sets ?? entry?.default_sets ?? "3"),
       reps: String(lastValues?.reps ?? entry?.default_reps ?? "8-12"),
       load: String(lastValues?.load ?? entry?.default_load ?? ""),
       notes: entry?.notes || "",
     }
-    const updated = { ...customExercises, [day]: [...getCustomExercises(day), newEx] }
+    const updated = { ...customExercises, [day]: [...getCustomExercises(day).filter(e => e.id !== stableId || e.one_off_date !== sessionDate), newEx] }
     setCustomExercises(updated)
     saveScheduleKey("wt-custom-exercises", updated)
     if (!(entry?.program_days || []).includes(day)) {
@@ -7976,7 +7982,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   }
 
   const removeCustomExercise = (day, exId) => {
-    const updated = { ...customExercises, [day]: getCustomExercises(day).filter(e => e.id !== exId) }
+    const updated = { ...customExercises, [day]: getCustomExercises(day).filter(e => e.id !== exId || (e.one_off_date && e.one_off_date !== sessionDate)) }
     setCustomExercises(updated)
     saveScheduleKey("wt-custom-exercises", updated)
     dismissProgramPrompt(exId)
@@ -7984,7 +7990,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 
   const setCustomExF = (day, exId, fKey, val) => {
     setCustomExercises(prev => {
-      const arr = (prev[day] || []).map(e => e.id === exId ? { ...e, [fKey]: val } : e)
+      const arr = (prev[day] || []).map(e => e.id === exId && (!e.one_off_date || e.one_off_date === sessionDate) ? { ...e, [fKey]: val } : e)
       const updated = { ...prev, [day]: arr }
       saveScheduleKey("wt-custom-exercises", updated)
       return updated
@@ -8078,7 +8084,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   // ── Cardio entries ─────────────────────────────────────────────────────
   const getCardioEntries = (day) => {
     if (cardioEntries[day]?.length) return cardioEntries[day]
-    const cd = CARDIO[day]
+    const cd = CARDIO[day] || { noCardio: true }
     if (cd.noCardio) return []
     const blankEntry = modality => ({ modality, duration: "", distance: "", calories: "", hr: "", hr1: "", hr2: "", notes: "" })
     const sessions = cd.sessions || []
@@ -9136,9 +9142,8 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 
   // ── Cardio block ───────────────────────────────────────────────────────
   const cardioBlock = (day) => {
-    const cd = CARDIO[day]
-    if (cd.noCardio) return null
-    const prescribedSessions = cd.sessions || []
+    const cd = CARDIO[day] || { noCardio: true }
+    const prescribedSessions = cd.noCardio ? [] : (cd.sessions || [])
     const entries = getCardioEntries(day)
     const modColor = { run: "#ef4444", bike: "#d97706", swim: "#0ea5e9", walk: "#22c55e", row: "#8b5cf6" }
     const BUILTIN_MODS = ["run", "bike", "swim", "walk", "row"]
@@ -9485,7 +9490,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   // ── Log bar ────────────────────────────────────────────────────────────
   const logBar = () => {
     const day = activeDay
-    const saved = savedEntries[day] || {}
+    const saved = Object.fromEntries(Object.entries(savedEntries[day] || {}).filter(([, entry]) => entry?.date === sessionDate))
     const venues = isSplitDay ? ["ymca", "knr"] : ["ymca"]
 
     return (
@@ -9869,7 +9874,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   }), [schedLog, sessionDate, activeDay, ocItems])
   const meta = SCH_META[activeDay] || SMETA[activeDay] || {}
   const hasMainProgram = (prog.exercises?.length || 0) > 0 || getRenderableCustomExercises(activeDay).length > 0 || inlineExForm === activeDay
-  const renderableScheduleDays = SDAYS.filter(day => isPlanDayRenderable(PLAN[day], CARDIO[day]))
+  const renderableScheduleDays = SDAYS
   const scheduleMismatchReport = useMemo(
     () => buildScheduleDayDateMismatchReport(schedLog),
     [schedLog]
@@ -10367,6 +10372,9 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           </div>
 
           {/* Main program */}
+          {!hasMainProgram && (
+            <button onClick={() => addCustomExercise(activeDay)} style={{ width: "100%", marginBottom: 10, padding: 12, background: "#185FA5", color: "#fff", border: "none", borderRadius: 7, fontSize: 13, cursor: "pointer" }}>+ Add unscheduled exercise</button>
+          )}
           {hasMainProgram && (
             <div style={{ border: "0.5px solid #1a1a1a", borderRadius: 8, marginBottom: 10, overflow: "visible" }}>
               {secHdr("main", "Main Program", "#185FA5", `${prog.exercises?.filter(ex => isChecked(activeDay, "exercise", ex.id)).length || 0}/${prog.exercises?.length || 0} selected`)}
@@ -10576,7 +10584,10 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           {prog.cooldown?.length > 0 && checklistSection(activeDay, "cooldown", prog.cooldown, "#6366f1", "Cooldown / Post-Run Stretch", "")}
 
           {/* Cardio */}
-          {!CARDIO[activeDay]?.noCardio && (
+          {(!CARDIO[activeDay] || CARDIO[activeDay].noCardio) && (
+            <button onClick={() => { addCardioEntry(activeDay); setOpenSections(prev => ({ ...prev, cardio: true })) }} style={{ width: "100%", marginBottom: 10, padding: 12, background: "#185FA5", color: "#fff", border: "none", borderRadius: 7, fontSize: 13, cursor: "pointer" }}>+ Add unscheduled cardio</button>
+          )}
+          {(!CARDIO[activeDay]?.noCardio || getCardioEntries(activeDay).length > 0) && (
             <div style={{ border: "0.5px solid #1a1a1a", borderRadius: 8, marginBottom: 16, overflow: "hidden" }}>
               {secHdr("cardio", "Cardio", "#993C1D", "")}
               {openSections.cardio && cardioBlock(activeDay)}
