@@ -10125,11 +10125,9 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           )}
 
           {prog.exercises?.length > 0 && (
-            <section aria-label="Comeback workout proposal" style={{ marginBottom: 12, padding: 13,
+            <details aria-label="Comeback workout proposal" style={{ marginBottom: 12, padding: 13,
               border: "1px solid #51406e", borderRadius: 8, background: "#131426" }}>
-              <div style={{ fontSize: 13, fontWeight: 700, color: "#ddd6fe", marginBottom: 6 }}>
-                Comeback workout, optional
-              </div>
+              <summary style={{ fontSize: 13, fontWeight: 700, color: "#ddd6fe", cursor: "pointer", padding: "5px 0" }}>Comeback workout · {comebackActive ? `Week ${comebackState.week} (active)` : "Optional"}</summary>
               <div style={{ fontSize: 11, color: "#b4b8d0", marginBottom: 9 }}>
                 A gap in records is not proof of inactivity. Confirm your break before applying a ramp.
                 Phases advance manually and are saved only on this device.
@@ -10203,17 +10201,18 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                 The template and logged sessions are unchanged until you approve and later log a workout.
                 Any manually edited exercise remains protected. Injury and deload restrictions take precedence.
               </div>
-            </section>
+            </details>
           )}
+          {prog.exercises?.length > 0 && adaptiveStrengthPreview.warnings.map((message, index) => (
+            <div role="status" key={index} style={{ fontSize: 11, color: "#fbbf24", marginBottom: 6 }}>{message}</div>
+          ))}
           {prog.exercises?.length > 0 && (
-            <section aria-label="Adaptive strength session" style={{ marginBottom: 12, padding: "12px 14px", background: "#101322", border: "1px solid #34445f", borderLeft: "3px solid #22c55e", borderRadius: 8 }}>
-              <div style={{ fontSize: 13, fontWeight: 700, color: "#dbeafe", marginBottom: 4 }}>Adaptive workout preview (optional)</div>
+            <details aria-label="Adaptive strength session" style={{ marginBottom: 12, padding: "12px 14px", background: "#101322", border: "1px solid #34445f", borderLeft: "3px solid #22c55e", borderRadius: 8 }}>
+              <summary style={{ fontSize: 13, fontWeight: 700, color: "#dbeafe", cursor: "pointer", padding: "5px 0" }}>Adaptive workout · {adaptiveStrengthPreview.proposals.length ? `${adaptiveStrengthPreview.proposals.length} proposals` : "No adjustment"}</summary>
               <div style={{ fontSize: 11, lineHeight: 1.5, color: "#aab5ca", marginBottom: 8 }}>
                 The existing workout remains unchanged unless you approve. Suggestions compare exact logged exercise IDs and equipment variants from the last 84 days. No load increases or automatic substitutions.
               </div>
-              {adaptiveStrengthPreview.warnings.map((message, index) => (
-                <div role="status" key={index} style={{ fontSize: 11, color: "#fbbf24", marginBottom: 6 }}>{message}</div>
-              ))}
+              
               {adaptiveStrengthPreview.evidence?.lastScheduleLogDay && (
                 <div style={{ fontSize: 10, color: "#8da2bb", marginBottom: 8 }}>
                   Latest LIFT schedule-log date: {adaptiveStrengthPreview.evidence.lastScheduleLogDay}
@@ -10245,7 +10244,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
               <div style={{ fontSize: 10, color: "#72859d", marginTop: 8 }}>
                 This is a conservative heuristic, not a validated dosing algorithm. Verify symptoms, equipment, and load units before acceptance.
               </div>
-            </section>
+            </details>
           )}
           <div role="status" style={{ color: gymDraftWarning ? "#f87171" : "#94a3b8", fontSize: 11, marginBottom: 9 }}>
             {gymDraftWarning || (gymDraftReady ? "Workout inputs autosave on this device as you type, including when your phone sleeps. Not synced to other devices until logged." : "Waiting to restore your saved workout draft…")}
@@ -20650,7 +20649,7 @@ export default function App() {
     return new Set(Object.values(byDistance).map(v => v.id))
   })()
 
-  const [tab, setTab] = useState("Overview")
+  const [tab, setTab] = useState("Schedule")
   // Pre-populate Schedule tab when navigating from a missed-workout alert
   const [scheduleTarget, setScheduleTarget] = useState(null) // { day, date } | null
   // URD: ISO dates the user has explicitly marked as Unscheduled Recovery Days
