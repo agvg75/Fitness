@@ -58,10 +58,8 @@ export default function TrainingFocusBriefing({
   }
 
   return (
-    <div aria-label="Recent training summary" style={{ marginBottom: 14, padding: "14px 16px", background: "#0d0e1a", border: "1px solid #2a2b45", borderLeft: `3px solid ${accent}`, borderRadius: 10 }}>
-      <div style={{ fontSize: 11, letterSpacing: 1, textTransform: "uppercase", color: "#667", marginBottom: 6 }}>
-        Where you are
-      </div>
+    <details aria-label="Recent training summary" style={{ marginBottom: 14, padding: "14px 16px", background: "#0d0e1a", border: "1px solid #2a2b45", borderLeft: `3px solid ${accent}`, borderRadius: 10 }}>
+      <summary style={{ fontSize: 13, fontWeight: 700, color: accent, cursor: "pointer", padding: "4px 0" }}>Where you are · {summary.dataIsStale ? "Records may be incomplete" : summary.recommendedDaysThisWeek != null ? `${summary.recommendedDaysThisWeek} training days suggested` : summary.status.replaceAll("_", " ")}</summary>
       <div style={{ fontSize: 14, color: "#ced2f0", lineHeight: 1.45, marginBottom: 10 }}>{summary.headline}</div>
 
       <div style={{ fontSize: 12, color: "#8b90b0", marginBottom: 8 }}>
@@ -167,6 +165,6 @@ export default function TrainingFocusBriefing({
         )}
         <button onClick={dismiss} style={buttonStyle}>Hide for today</button>
       </div>
-    </div>
+    </details>
   )
 }
