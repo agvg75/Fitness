@@ -6676,7 +6676,61 @@ function SubstituteDrawer({ flag, onSelectSubstitute, onClose }) {
   )
 }
 
-function MissedWorkSuggestionsPreview({ preview, date, day, muscleBalance, redistribution = [] }) {
+// Experimental-only planning journal. Deliberately does not call schedule persistence.
+function BetaWorkoutDraft({ candidates = [], date, userId }) {
+  const storageKey = "lift-beta-advisor-v1:" + (userId || "local")
+  const [journal,setJournal] = useState(() => {
+    try { const v=JSON.parse(localStorage.getItem(storageKey)||"[]"); return Array.isArray(v)?v:[] } catch { return [] }
+  })
+  const [editing,setEditing] = useState(null)
+  const [feedback,setFeedback] = useState("")
+  const [notice,setNotice] = useState("")
+  const update = entry => {
+    const next=[...journal, {...entry, at:new Date().toISOString()}]
+    try { localStorage.setItem(storageKey,JSON.stringify(next)); setJournal(next);setNotice("Saved to this beta browser only.") }
+    catch {setNotice("Could not save draft on this device. Nothing written.")}
+  }
+  const latest = Object.fromEntries(journal.filter(e=>e.candidate_id).map(e=>[e.candidate_id,e]))
+  const accepted = Object.values(latest).filter(e=>e.action==="accepted")
+  const btn={padding:"8px 10px",border:"1px solid #36516b",borderRadius:6,background:"#13243a",color:"#bae6fd",fontSize:12,cursor:"pointer"}
+  const labels=Object.fromEntries(Object.values(PLAN).flatMap(p=>[...(p.sections||[]).flatMap(s=>s.ex||[]),...(p.tendon||[])]).map(e=>[e.id,e.name]))
+  const begin=(c,o,previous=null)=>{setEditing({candidate_id:c.candidate_id,id:c.id,name:labels[c.id]||c.id,date:o.receiving_date,mode:o.action,sets:previous?.sets||"1",reps:previous?.reps||"",load:previous?.load||"",reason:""});setNotice("")}
+  const save=()=>{
+    if(!editing)return
+    const c=candidates.find(c=>c.candidate_id===editing.candidate_id)
+    const o=c?.options.find(o=>o.receiving_date===editing.date&&o.action===editing.mode&&o.action!=="not_recommended")
+    if(!o){setNotice("This option is no longer eligible; review again.");return}
+    if(editing.mode==="add"&&(!/^[1-3]$/.test(editing.sets)||!editing.reps.trim()||!editing.load.trim())){setNotice("Enter 1–3 sets, repetitions and load (or BW).");return}
+    update({...editing,action:"accepted"});setEditing(null)
+  }
+  return <details style={{marginTop:10}}><summary style={{fontSize:13,fontWeight:700,color:"#bae6fd",cursor:"pointer"}}>Beta workout draft · {accepted.filter(e=>e.date===date).length} accepted for this date</summary>
+    <p style={{fontSize:11,color:"#94a3b8"}}>Test decisions without changing the original program or shared workout records. Accepted items are a separate editable checklist, not completed exercises. Log your actual session in the stable app.</p>
+    {candidates.map(c=>{
+      const prev=latest[c.candidate_id], eligible=c.options.filter(o=>o.action!=="not_recommended")
+      return <div key={c.candidate_id} style={{borderTop:"1px solid #26384d",padding:"8px 0",fontSize:12,color:"#e2e8f0"}}>
+        <strong>{labels[c.id]||c.id}</strong> · missed {c.source_date}
+        {prev?.action==="dismissed"?<div>Dismissed: {prev.reason||"no reason supplied"} <button type="button" style={btn} onClick={()=>update({candidate_id:c.candidate_id,action:"undone"})}>Undo</button></div>:<>
+          {eligible.length?eligible.map(o=><button key={o.receiving_date} type="button" style={{...btn,margin:"4px 4px 0 0"}} onClick={()=>begin(c,o,prev)}>{o.receiving_date} · {o.action==="add"?"Consider addition":"Use scheduled slot"}</button>):<div style={{color:"#94a3b8"}}>No eligible placement.</div>}
+          <button type="button" style={{...btn,marginTop:4}} onClick={()=>{const reason=window.prompt("Optional reason for dismissal","");if(reason!==null)update({candidate_id:c.candidate_id,id:c.id,action:"dismissed",reason})}}>Dismiss</button>
+        </>}
+      </div>
+    })}
+    {editing&&<div style={{padding:10,background:"#0b1020",borderRadius:8,marginTop:8,color:"#e2e8f0",fontSize:12}}>
+      <strong>{editing.name} · {editing.date}</strong>
+      <div style={{marginTop:6}}>{editing.mode==="use_existing_slot"?"Prioritize existing slot; no extra sets.":"Enter conservative trial dose; confirm symptoms and equipment."}</div>
+      {editing.mode==="add"&&<div style={{display:"grid",gridTemplateColumns:"repeat(3,minmax(0,1fr))",gap:6,marginTop:6}}>{[["sets","Sets"],["reps","Reps"],["load","Load (lb/BW)"]].map(([k,label])=><label key={k}>{label}<input value={editing[k]} onChange={e=>setEditing(p=>({...p,[k]:e.target.value}))} style={{width:"100%",boxSizing:"border-box",padding:7,background:"#18243a",color:"white",border:"1px solid #36516b",borderRadius:5}}/></label>)}</div>}
+      <button type="button" style={{...btn,marginTop:8}} onClick={save}>Accept into beta draft</button> <button type="button" style={btn} onClick={()=>setEditing(null)}>Cancel</button>
+    </div>}
+    {accepted.map(e=><div key={e.candidate_id} style={{marginTop:8,padding:8,background:"#13251d",borderRadius:6,color:"#d1fae5",fontSize:12}}>
+      <strong>{e.name} · {e.date}</strong><div>{e.mode==="add"?e.sets+" × "+e.reps+" @ "+e.load:"Prioritize existing slot (no extra sets)"}</div>
+      <button type="button" style={btn} onClick={()=>update({candidate_id:e.candidate_id,id:e.id,action:"undone"})}>Undo acceptance</button>
+    </div>)}
+    <div style={{marginTop:10}}><label style={{fontSize:12,color:"#bae6fd"}}>Gym beta feedback<textarea value={feedback} onChange={e=>setFeedback(e.target.value)} placeholder="What worked? What was wrong or missing?" style={{display:"block",width:"100%",boxSizing:"border-box",minHeight:65,background:"#0b1020",color:"white",border:"1px solid #36516b",borderRadius:6,padding:8}}/></label><button type="button" style={btn} disabled={!feedback.trim()} onClick={()=>{update({action:"feedback",date,reason:feedback.trim()});setFeedback("")}}>Save feedback</button> <button type="button" style={btn} onClick={async()=>{try{await navigator.clipboard.writeText(JSON.stringify(journal,null,2));setNotice("Copied beta decisions and feedback.")}catch{setNotice("Clipboard unavailable; use the visible draft.")}}}>Copy beta journal</button></div>
+    {notice&&<p role="status" style={{fontSize:11,color:"#fbbf24"}}>{notice}</p>}
+  </details>
+}
+
+function MissedWorkSuggestionsPreview({ preview, date, day, muscleBalance, redistribution = [], userId }) {
   const [debugOpen, setDebugOpen] = useState(false)
   const [decisions, setDecisions] = useState({})
   const rows = preview?.actionable || []
@@ -6696,6 +6750,7 @@ function MissedWorkSuggestionsPreview({ preview, date, day, muscleBalance, redis
       <button type="button" style={buttonStyle} onClick={() => ask("Review my plan for " + date + " (" + day + "). Compare recorded exercises, missed-work evidence and upcoming muscle overlap. What should I prioritize, defer or drop? Do not log or change anything.")}>Ask AI to review this day</button>
       <details style={{marginTop:10}}><summary style={{fontSize:12,color:"#bae6fd",cursor:"pointer"}}>Muscle balance · rolling 7 days</summary><div style={{fontSize:10,color:"#94a3b8",margin:"6px 0"}}>Recorded sets / next 7 days of full plan. Overlap and light work are separate. Not remaining weekly targets.</div><div style={{overflowX:"auto"}}><table style={{width:"100%",fontSize:11,color:"#e2e8f0",textAlign:"left",borderCollapse:"collapse"}}><thead><tr><th>Muscle</th><th>Direct</th><th>Overlap</th><th>Light</th><th>Next exposure</th></tr></thead><tbody>{(muscleBalance?.groups || []).map(g=><tr key={g.name}><td style={{padding:"5px 3px"}}>{g.name}</td><td>{g.loggedDirect}/{g.plannedDirect}</td><td>{g.loggedOverlap}/{g.plannedOverlap}</td><td>{g.loggedRehab}/{g.plannedRehab}</td><td>{g.nextExposure || "—"}</td></tr>)}</tbody></table></div><p style={{fontSize:10,color:"#94a3b8"}}>{muscleBalance?.recordedDates?.length || 0}/7 days with schedule records. {muscleBalance?.unknown?.length || 0} unmapped or uncertain entries. Zero means no counted sets, not proof of no training.</p></details>
       <details style={{marginTop:10}}><summary style={{fontSize:12,color:"#bae6fd",cursor:"pointer"}}>Compare receiving days · {redistribution.length} candidates</summary>{!redistribution.length && <p style={{fontSize:11,color:"#94a3b8"}}>No eligible historical omissions found.</p>}{redistribution.map(c=><div key={c.candidate_id} style={{marginTop:8,padding:8,border:"1px solid #26384d",borderRadius:6}}><div style={{fontSize:12,color:"#e2e8f0"}}>{c.id} · missed {c.source_date}</div><div style={{fontSize:12,color:"#bae6fd"}}>{c.recovered?"Matching work recorded; verify recovery of missed volume":c.best?c.best.receiving_date+" · "+c.best.action.replaceAll("_"," "):"Drop or defer; no eligible placement"}</div>{c.options.map(o=><div key={o.receiving_date} style={{fontSize:10,color:"#94a3b8",marginTop:4}}>{o.receiving_date}: {o.action.replaceAll("_"," ")}. {[...o.hard_exclusions,...o.notes].join("; ") || o.rationale}</div>)}</div>)}<p style={{fontSize:10,color:"#94a3b8"}}>Independent alternatives, not an instruction to add all candidates. Calendar-day spacing is not recovery clearance.</p></details>
+      <BetaWorkoutDraft key={userId || "local"} candidates={redistribution} date={date} userId={userId} />
       {!rows.length && <p style={{fontSize:12,color:"#94a3b8"}}>No eligible missed-work suggestions in the available evidence. This does not establish that all training was completed.</p>}
       {rows.map((row,index) => {
         const key = keyFor(row,index), decision = decisions[key]
@@ -10244,7 +10299,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           <div role="status" style={{ color: gymDraftWarning ? "#f87171" : "#94a3b8", fontSize: 11, marginBottom: 9 }}>
             {gymDraftWarning || (gymDraftReady ? "Workout inputs autosave on this device as you type, including when your phone sleeps. Not synced to other devices until logged." : "Waiting to restore your saved workout draft…")}
           </div>
-          <MissedWorkSuggestionsPreview key={sessionDate + activeDay} preview={missedWorkPreview} date={sessionDate} day={activeDay} muscleBalance={JSON.parse(buildTrainerScheduleEvidence({schedLog,ocItems,now:new Date(sessionDate+"T12:00:00")})).muscle_balance} redistribution={rankRedistribution({sessions:schedLog||[],today:sessionDate,currentPlan:PLAN,currentCardio:CARDIO,ocState:ocItems,readiness:progressionReadiness,customPlan:Object.fromEntries(Array.from({length:7},(_,i)=>{const d=new Date(sessionDate+"T12:00:00");d.setDate(d.getDate()+i);const date=trainerLocalDate(d),day=DAY_KEYS_BY_JS_DAY[d.getDay()];return [date,(customExercises[day]||[]).filter(e=>!e.one_off_date||e.one_off_date===date).map(e=>e.id)]}))})} />
+          <MissedWorkSuggestionsPreview key={sessionDate + activeDay} userId={session?.user?.id} preview={missedWorkPreview} date={sessionDate} day={activeDay} muscleBalance={JSON.parse(buildTrainerScheduleEvidence({schedLog,ocItems,now:new Date(sessionDate+"T12:00:00")})).muscle_balance} redistribution={rankRedistribution({sessions:schedLog||[],today:sessionDate,currentPlan:PLAN,currentCardio:CARDIO,ocState:ocItems,readiness:progressionReadiness,customPlan:Object.fromEntries(Array.from({length:7},(_,i)=>{const d=new Date(sessionDate+"T12:00:00");d.setDate(d.getDate()+i);const date=trainerLocalDate(d),day=DAY_KEYS_BY_JS_DAY[d.getDay()];return [date,(customExercises[day]||[]).filter(e=>!e.one_off_date||e.one_off_date===date).map(e=>e.id)]}))})} />
 
           {/* Stretch */}
           {prog.stretch?.length > 0 && checklistSection(activeDay, "stretch", prog.stretch, "#7F77DD", "Stretch", "~5 min")}
