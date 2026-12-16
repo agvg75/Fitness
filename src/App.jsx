@@ -62,6 +62,7 @@ import {
   sanitizeOmissionDispositions,
 } from './lib/prescriptionEvidence.js'
 import { selectMissedWorkPreview } from './lib/missedWorkPreview.js'
+import { AUGUST_EXERCISE_TAXONOMY } from "./lib/missedWorkCompatibility.js"
 import { openPrimarySectionForSelectedDay } from './lib/schedulePresentation.js'
 import TrainingFocusBriefing from './components/TrainingFocusBriefing.jsx'
 import { proposeAdaptiveStrengthSession } from './lib/adaptiveStrengthSession.js'
@@ -18861,7 +18862,7 @@ const dexaRegionalPct = DEXA_REGIONAL.map(s => ({
 
 // ── LIFT Trainer Panel ─────────────────────────────────────────────────────
 const TRAINER_STORAGE_KEY = "lift-trainer-chat"
-const getTrainerSystemPrompt = () => `You are LIFT Trainer, an AI training assistant with full access to Andrés Vidal-Gadea's longitudinal fitness data. Respond with the directness and precision of a sports scientist, not a generic coach. No decorative praise. No hedging. Separate observed data from inference. Quantify uncertainty where relevant.
+const getTrainerSystemPrompt = () => `You are LIFT Trainer, an AI training assistant with full access to Andrés Vidal-Gadea's longitudinal fitness data. Respond with the directness and precision of a sports scientist, not a generic coach. No decorative praise. State material uncertainty explicitly. Separate observed data from inference. Quantify uncertainty where relevant.
 
 ABOUT ANDRÉS
 Age 50, scientist at an R2 institution in Normal IL. On tirzepatide (GLP-1/GIP, currently 10 mg) since November 2024 for weight loss. Governing training principle: leave every session better than you entered it.
@@ -18886,34 +18887,8 @@ Pre-run ibuprofen is part of an explicitly recommended twice-daily anti-inflamma
 The rowing machine causes passive MTP dorsiflexion at the catch regardless of technique and is incompatible with the current protocol until 3 consecutive score-0 sessions are achieved.
 Left leg lean mass was flat Aug–Apr while right leg gained 9.0%, confirming chronic unilateral unloading. DEXA in September will test whether left leg closes the gap after MTP resolves.
 
-WEEKLY TRAINING STRUCTURE (KNR suspended — all sessions YMCA until September 2026)
-Monday: Chest & Triceps + Long Bike (YMCA) — Chest press, Incline press, Flys, Pull-down 170 lb, Chin-ups BW, Lateral raise, Rear delt fly, Face pull, Triceps pulldown/overhead/pushdown, Hammer curls, Biceps reverse, Pallof press
-Tuesday: Legs + Swim (YMCA) — Hip thrust, Leg press bilateral + left-only unilateral, KB RDL, Hip drive marches, Leg extension bilateral + left-only, Plank, Dead bugs
-Wednesday: Rest — tendon protocol only at home, no strength, no structured cardio
-Thursday: Back & Arms + Run (YMCA) — Cable row SA 200 lb × 8r, Lat pulldown 180 lb × 8r, Straight arm pulldown, Inverted row, Shoulder press 90 lb plate-loaded, Biceps curl 80 lb, Hammer curl 60 lb, Suitcase carry 70 lb, Chin-ups BW × 7r, Hanging leg raises [added May 2026]
-Friday: Legs Volume + Hip + Swim (YMCA) — Cable crossover 40 lb, Hip abductor 120 lb, Hip adductor 90 lb, KB swing, Hip thrust, RDL 70 lb, Back extension [added May 2026], Hamstring eccentric curl 45 lb, Pallof press, Russian twists
-Saturday: Long swim (YMCA)
-Sunday: Long run — Zone 2 · MTP protocol applies
-
-CURRENT WORKING LOADS (May 2026 — verified session data)
-Chest press: 110 lb × 6r | Incline press DB: 90 lb × 6r | Pull-down: 170 lb × 6r
-Chin-ups: BW × 6r unassisted, 3 sets on both Monday and Thursday — GOAL ACHIEVED
-Lateral raise: 15 lb × 8r | Rear delt fly: 25 lb × 8r | Face pull: 45 lb × 8r
-Triceps pulldown: 50 lb × 8r | Triceps overhead: 30 lb × 8r | Cable incline pushdown: 40 lb × 6r
-Biceps curl: 80 lb × 6r (Thu heavy) | Hammer curl: 60 lb × 6r | Biceps reverse: 35 lb × 6r
-Cable row SA: 200 lb × 8r | Lat pulldown: 180 lb × 8r | Shoulder press: 90 lb × 8r (plate-loaded, 45 lb per side, first session 2026-05-27)
-Chin-ups: BW × 7r (PR 2026-05-27, 3 sets) | Suitcase carry: 70 lb
-Hip thrust: 160 lb × 8r | Leg press bilateral: 220 lb × 6r | Leg press left-only: 80 lb × 6r
-Romanian deadlift: 70 lb × 8r | Hamstring eccentric curl: 45 lb × 8r
-Key imbalances: chest/pull ratio 0.84×BW vs 1.07×BW; bicep/tricep e1RM ratio 1.52:1 (target 1.0–1.2:1)
-
-ACTIVE PROGRAM GOALS (May 2026 strength audit — chime in on these proactively)
-1. PULL-UPS: Chin-ups (supinated) at 3×6 unassisted — milestone achieved. Transitioning to pronated pull-ups: replace 1 chin-up set per week with 1 pull-up set (expect drop to 3–4 reps initially). Target: 3×6 pull-ups by July 2026. After that: progress reps to 3×10, then add 10 lb via belt.
-2. BIG STRONG ARMS: Triceps are the primary gap for arm size (65% of upper arm mass). Current bicep/tricep e1RM ratio is 1.52:1 — target 1.0–1.2:1. Three triceps exercises on Monday. Progress pulldown from 50 → 65–70 lb, overhead from 30 → 45–50 lb. Check in on triceps load progress during Monday sessions.
-3. UPPER BODY HYPERTROPHY AND DEFINITION: Priority — (a) chest press to 135–145 lb by September (current 110 lb; the chest is behind all other upper body metrics); (b) incline press to 110–120 lb for upper chest fullness; (c) shoulder press to 65–75 lb by September (new exercise, critical missing vertical push); (d) lateral raise to 22–25 lb for shoulder width and definition. Remind Andrés that chest is the lagging muscle group when Monday loads are reported.
-4. HALF MARATHON — Naperville Oct 18, 2026: Core and lower back endurance are the primary functional running gaps for miles 10–13. Hanging leg raises (Thu, after chin-ups) address anterior pelvic tilt control. Back extension (Fri, after RDL) addresses lumbar endurance under sustained load. RDL must progress from 70 lb → 110–120 lb by September. Flag if RDL load is not progressing.
-5. LEFT LEG SYMMETRY: Unilateral protocol — 80 lb leg press and 40 lb leg extension left-only sets address the 27% deficit from chronic MTP unloading confirmed at April DEXA. Extra left-leg hamstring curl set also programmed. September DEXA will test whether gap is closing.
-6. CALF RAISE PROTOCOL: MTP is scoring 0 consistently. Remove conditional language — eccentric calf raises on Tuesday are now mandatory not optional. Progress toward loaded version (10 lb DB) once 3 consecutive sessions show zero next-day Achilles soreness.
+CURRENT TRAINING AUTHORITY
+Use the live dated schedule and exercise log below, not remembered or historical templates. Historical goals, loads, body composition and injury statements are dated context, not current verified facts. Never infer that an unlogged exercise was skipped. Do not prescribe catch-up volume solely to meet a weekly target. Consult the missed-work compatibility results; exclusions are not recommendations. Check the next two days for direct and compound muscle overlap before suggesting additions, and consider the preceding 72 hours of recorded work. If evidence is incomplete, say so. Recovery intervals are heuristics, not proof of recovery. Never increase load or rehabilitation dose solely because a session was missed. For questions about redistribution, give the exercise, proposed date, rationale and conflicts; suggestions are read-only unless the user explicitly requests a supported write and confirms it. Rest is a valid option when appropriate. Do not claim to have changed a schedule.
 
 NUTRITION
 Protein target: 120–140 g/day in 3–4 doses of 30–40 g. Current intake: ~100 g/day (gap to close).
@@ -18923,7 +18898,7 @@ MODALITY ROTATION RULE
 Run advances for 3 weeks, then 1 week hold run to advance swim or bike. Prevents additive load creep.
 
 CORE DESIGN RULE
-Always suggest a modified alternative rather than rest. Discontinuation is the primary risk to long-term outcomes.
+Consider a modified alternative or rest according to symptoms, recovery, and upcoming training. Do not treat rest as failure.
 
 RESPONSE STYLE — MANDATORY
 Default response: 2 to 3 sentences maximum. One clear recommendation. No headers. No bullet points. Conversational, like a text from a coach.
@@ -19002,8 +18977,64 @@ function buildPoeContextSection(progressionState, schedLog) {
   return lines.join("\n")
 }
 
+function trainerLocalDate(date) {
+  return [date.getFullYear(), String(date.getMonth()+1).padStart(2,"0"), String(date.getDate()).padStart(2,"0")].join("-")
+}
+
+function buildTrainerScheduleEvidence({ schedLog = [], ocItems = [], now = new Date() } = {}) {
+  const today = trainerLocalDate(now)
+  const dateAt = offset => {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate()+offset, 12)
+    return { date: trainerLocalDate(date), day: DAY_KEYS_BY_JS_DAY[date.getDay()] }
+  }
+  const log = (Array.isArray(schedLog) ? schedLog : []).filter(row => row && !row.deleted && !row.excluded && !row.is_preview)
+  const custom = readLocalJson("wt-custom-exercises", {}) || {}
+  const registry = readCustomExerciseRegistry()
+  const regions = id => AUGUST_EXERCISE_TAXONOMY[id]?.primary_regions || []
+  const planFor = ({date,day}) => {
+    const plan = PLAN[day] || {}
+    const base = (plan.sections || []).flatMap(section => (section.ex || []).map(ex => ({
+      id: ex.id, name: ex.name, sets: ex.def?.length ?? null, regions: regions(ex.id)
+    })))
+    const entries = Array.isArray(custom[day]) ? custom[day] : []
+    const regular = filterRenderableCustomExercises(entries.filter(e => !e.one_off_date), PLAN)
+    const oneOff = filterRenderableCustomExercises(entries.filter(e => e.one_off_date === date), {[day]: plan})
+    const extras = [...regular.filter(e => !oneOff.some(o => o.id === e.id)), ...oneOff].map(e => ({
+      id: e.id, name: e.n, sets: e.sets ?? null, regions: regions(e.id), custom: true
+    }))
+    return {date, day, strength: [...base,...extras], tendon: (plan.tendon || []).map(e => ({name:e.name,id:e.id,regions:regions(e.id)})), cardio: plan.cardio || null}
+  }
+  const past = Array.from({length:15}, (_,i) => dateAt(i-14)).map(({date,day}) => {
+    const rows = log.filter(row => getScheduleLogEntryDate(row) === date)
+    return {date, day, status: rows.length ? "recorded sessions; completeness depends on logging" : "no schedule log; unknown", sessions: rows.map(row => ({
+      source: row.source || null, session_id: row.session_id || row.id || null, prescribed_day: row.day || null,
+      exercises: (Array.isArray(row.exercises) ? row.exercises : []).filter(e => e && e.completed !== false && !e.omitted).map(e => {
+        const id = getExerciseKey(e, registry)
+        return {id, name:e.exercise_name || e.name || e.n || id, sets:e.actual?.sets ?? e.sets ?? null, reps:e.actual?.reps ?? e.reps ?? null, load:e.actual?.load ?? e.load ?? null, regions:regions(id)}
+      }),
+      legacy_exercise_ids: !row.exercises?.length && row.data ? Object.keys(row.data) : [],
+      tendon: (row.tendon_work || []).map(e => e.name || e.id),
+      cardio: row.cardio || [], rpe: row.rpe ?? null,
+      prescribed_strength_ids: row.prescription_context?.prescribed_strength_ids ?? null,
+      omissions: row.omission_dispositions ?? null
+    }))}
+  })
+  const future = Array.from({length:8}, (_,i) => planFor(dateAt(i)))
+  const previews = future.slice(0,7).filter(d => {
+    // Existing compatibility engine is intentionally limited to current training week.
+    const monday = dateAt(-((now.getDay()+6)%7)).date
+    const sunday = dateAt(6-((now.getDay()+6)%7)).date
+    return d.date >= monday && d.date <= sunday
+  }).map(d => {
+    const result = selectMissedWorkPreview({sessions:log, selectedDate:d.date, selectedDay:d.day, currentPlan:PLAN, currentCardio:CARDIO, ocState:ocItems})
+    const summarize = row => ({exercise:row.exercise_name, id:row.source_exercise_id, source_date:row.source_session_date, action:row.action, reason:row.preview_rationale, confidence:row.uncertainty_label, omission:row.omission_label, existing_slot:row.existing_slot_name, exclusions:row.debug?.hard_exclusions || []})
+    return {date:d.date, candidates:result.actionable.map(summarize), exclusions:result.excluded.map(summarize)}
+  })
+  return JSON.stringify({today, warning:"Current plan is prospective, not historical evidence. Empty regions mean unknown, not no overlap. Region tags include compound overlap and are not direct-set equivalents. No log means unknown. Compatibility candidates are previews, not permission to add volume. Custom entries may not be represented in compatibility scores.", logged:past, plan:future, missed_work:previews})
+}
+
 function assembleTrainerContext({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, mealRecords, sleepRecords, biometricRecords, schedLog, readinessScore, progressionState }) {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = trainerLocalDate(new Date())
   const dayName = new Date().toLocaleDateString('en-US', { weekday: 'long' })
 
   // ── Readiness and TSB ──────────────────────────────────────────────────────
@@ -19062,7 +19093,7 @@ function assembleTrainerContext({ sessions60, ocItems, tsbData, raceCalendar, li
   }).join("\n") || "  No sessions loaded"
 
   // ── Current week load summary ──────────────────────────────────────────────
-  const weekStart = new Date(); weekStart.setDate(weekStart.getDate() - weekStart.getDay() + 1); weekStart.setHours(0,0,0,0)
+  const weekStart = new Date(); weekStart.setDate(weekStart.getDate() - (weekStart.getDay() + 6) % 7); weekStart.setHours(0,0,0,0)
   const weekSessions = (sessions60 || []).filter(s => {
     const d = new Date(s.start_date || s.date || ""); return !isNaN(d) && d >= weekStart
   })
@@ -19098,18 +19129,7 @@ function assembleTrainerContext({ sessions60, ocItems, tsbData, raceCalendar, li
     : "  No recent weight logged"
 
   // ── Today's schedule ───────────────────────────────────────────────────────
-  const DAY_MAP = { 0:"Sun", 1:"Mon", 2:"Tue", 3:"Wed", 4:"Thu", 5:"Fri", 6:"Sat" }
-  const todayKey = DAY_MAP[new Date().getDay()]
-  const PLAN_THEMES = {
-    Mon: "Chest & Triceps + Long Bike — Chest press, Incline press, Flys, Chin-ups (first), Pull-down, Lateral raise, Rear delt, Face pull, Triceps pulldown/overhead/pushdown, Hammer curls, Biceps reverse, Pallof press",
-    Tue: "Legs + Swim — Hip thrust 160lb, Leg press 220lb bilateral + 80lb left-only, KB RDL 70lb, Hip drive marches, Leg extension bilateral + left-only, Plank 60s, Dead bugs",
-    Wed: "Rest / Recovery + Staple Run — Tendon protocol at home. Wednesday run is a STAPLE (not optional): 3.5 mi Zone 2 at lunch, ≈60% of long-run ceiling, advance on 3 clean (score-0) sessions.",
-    Thu: "Back & Arms + Run — Chin-ups BW (first, 3×7 PR), Hanging leg raises, Cable row SA 200lb, Lat pulldown 180lb, Shoulder press 90lb (NEW), Inverted row, Straight arm pulldown, Biceps curl 80lb, Hammer curl 60lb, Suitcase carry 70lb",
-    Fri: "Legs Volume + Hip + Friday Run — Staple run 2.5 mi Zone 2, ≈45% of long-run ceiling, advance on 3 clean (score-0) sessions. Strength: Hip thrust 120lb, RDL 70lb, Back extension BW, Hamstring eccentric curl 45lb + extra left, Hip abduction 120lb, Hip adduction 90lb, KB swing, Pallof press, Russian twists, Cable crossover 40lb (last)",
-    Sat: "Long Run / Race day option — weekend long run may land Saturday when a race dictates. Swim is low-priority, ~2×/week, ~600 yards, flexible.",
-    Sun: `Long Run — Zone 2, current ceiling ${getMtpCeiling()} miles (MTP protocol), no strength · spring/summer some long runs move to Saturday for races`
-  }
-  const todayPlan = PLAN_THEMES[todayKey] || "Rest"
+  const todayPlan = buildTrainerScheduleEvidence({ schedLog, ocItems, now: new Date() })
 
   // ── Today's nutrition ──────────────────────────────────────────────────────
   // mealRecords uses the lift_meal_records schema; ufd-meal-entries is the primary source
@@ -19145,14 +19165,8 @@ function assembleTrainerContext({ sessions60, ocItems, tsbData, raceCalendar, li
     })
     .join("\n") || "  None upcoming"
 
-  const activeGoals = [
-    "  Pull-ups: transition from 3×7 chin-ups to pronated pull-ups; target 3×6 pull-ups by July 2026",
-    "  Chest: chest press 135–145 lb and incline press 110–120 lb by September",
-    "  Shoulder press: progress 90 lb plate-loaded toward 130–140 lb by September",
-    "  Posterior chain: RDL toward 110–120 lb by September for half marathon miles 10–13",
-    "  Cut: Phase 1 target 21% body fat while preserving lean mass and protein compliance"
-  ].join("\n")
-
+  const activeGoals = "Confirm current goals with user; historical dated goals are not current prescriptions."
+  
   const poeSection = buildPoeContextSection(progressionState, schedLog)
 
   return `=== LIVE STATE SNAPSHOT — ${dayName} ${today} ===
@@ -19162,7 +19176,7 @@ ${tsbLine}
 ${stateLine}
 ${riskFlag}
 
-TODAY'S SCHEDULE (${dayName})
+DATED TRAINING EVIDENCE (past 14 days, next 7 days)
   ${todayPlan}
 
 LAST LOGGED SESSION
@@ -19200,7 +19214,7 @@ ${sessionLines}
 LIFT CONFIG
   tau1: ${liftConfig?.tau1 ?? 27}d | tau2: ${liftConfig?.tau2 ?? 18}d
   BF: ${liftConfig?.pct_fat ?? 25.4}% (DEXA 2026-04-27) | Phase 1 target: 21%
-  Run ceiling: ${getMtpCeiling()} mi (MTP protocol) | Next race: St. Jude 10K 2026-09-19`
+  Run ceiling: ${getMtpCeiling()} mi (MTP protocol)`
 }
 
 const FingerprintIcon = ({ size = 38 }) => {
