@@ -6780,6 +6780,61 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   const isMobileLayout = useIsMobile()
   const [activeDay, setActiveDay] = useState(todayDayKey())
   const [schedView, setSchedView] = useState("schedule")
+  const gymFocusRoot = useRef(null)
+  const [gymFocus, setGymFocus] = useState(() => {
+    try { return localStorage.getItem("lift-gym-focus") === "1" } catch { return false }
+  })
+  const [gymZoom, setGymZoom] = useState(() => {
+    try { return Math.max(1.2, Math.min(2, Number(localStorage.getItem("lift-gym-zoom")) || 1.6)) } catch { return 1.6 }
+  })
+  useEffect(() => {
+    try { localStorage.setItem("lift-gym-focus", gymFocus ? "1" : "0"); localStorage.setItem("lift-gym-zoom", String(gymZoom)) } catch {}
+  }, [gymFocus, gymZoom])
+  useEffect(() => {
+    const root = gymFocusRoot.current
+    if (!root || !gymFocus || schedView !== "schedule") return
+    let focused = null, timer = null, lockedUntil = 0
+    const clear = () => { if (focused) focused.removeAttribute("data-gym-active"); focused = null }
+    const choose = (next) => {
+      if (!next || next === focused || root.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox]), textarea, select")) return
+      const before = next.getBoundingClientRect().top
+      clear()
+      focused = next
+      next.setAttribute("data-gym-active","true")
+      lockedUntil = Date.now() + 350
+      const delta = next.getBoundingClientRect().top - before
+      if (Math.abs(delta) > 2) {
+        let scroller = next.parentElement
+        while (scroller && scroller !== document.body && !(/auto|scroll/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight)) scroller = scroller.parentElement
+        if (scroller && scroller !== document.body) scroller.scrollTop += delta
+        else window.scrollBy(0, delta)
+      }
+    }
+    const update = () => {
+      if (Date.now() < lockedUntil) return
+      const h = window.visualViewport?.height || window.innerHeight, center = h * 0.48
+      const visible = Array.from(root.querySelectorAll("[data-gym-item]")).map(node => ({node,rect:node.getBoundingClientRect()})).filter(({rect}) => rect.height > 0 && rect.bottom > 65 && rect.top < h - 35)
+      if (!visible.length) { clear(); return }
+      const score = ({rect}) => Math.max(rect.top-center,center-rect.bottom,0) * 10 + Math.abs((rect.top+rect.bottom)/2-center)*0.08
+      visible.sort((a,b)=>score(a)-score(b))
+      choose(visible[0].node)
+    }
+    const schedule = () => { clearTimeout(timer); timer = setTimeout(update, 160) }
+    const tap = event => {
+      const node = event.target.closest?.("[data-gym-item]")
+      if (node && root.contains(node) && !event.target.closest("input,button,select,textarea,a,label")) choose(node)
+      schedule()
+    }
+    const observer = new MutationObserver(records => {
+      if(records.some(record=>record.type==="childList")) schedule()
+    })
+    observer.observe(root,{childList:true,subtree:true})
+    document.addEventListener("scroll",schedule,true)
+    window.addEventListener("resize",schedule)
+    root.addEventListener("click",tap)
+    schedule()
+    return () => { clearTimeout(timer); clear(); observer.disconnect(); document.removeEventListener("scroll",schedule,true); window.removeEventListener("resize",schedule); root.removeEventListener("click",tap) }
+  }, [gymFocus, gymZoom, activeDay, schedView])
   const [logView, setLogView] = useState("list")
   const [expandedLog, setExpandedLog] = useState({})
   const [toast, setToast] = useState(null)
@@ -8860,7 +8915,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   }
   // ── Styles ─────────────────────────────────────────────────────────────
   const secHdr = (key, label, dot, meta) => (
-    <div onClick={() => toggleSection(key)}
+    <div data-gym-item="section" onClick={() => toggleSection(key)}
       style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", cursor: "pointer", borderBottom: openSections[key] ? "1px solid #1a1a1a" : "none" }}>
       <div style={{ width: 8, height: 8, borderRadius: "50%", background: dot, flexShrink: 0 }} />
       <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", color: dot }}>{label}</span>
@@ -8926,7 +8981,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
             const customIdx = i - (items || []).length
             const checked = isChecked(day, section, i)
             return (
-              <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "5px 0", borderBottom: i < allItems.length - 1 ? "1px solid #111" : "none" }}>
+              <div key={i} data-gym-item="checklist" style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "5px 0", borderBottom: i < allItems.length - 1 ? "1px solid #111" : "none" }}>
                 <input type="checkbox" checked={checked} onChange={() => toggleCheck(day, section, i)}
                   style={{ marginTop: 3, flexShrink: 0, accentColor: dot }} />
                 <div style={{ flex: 1, opacity: checked ? 0.5 : 1 }}>
@@ -9089,7 +9144,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     )
 
     return (
-      <div key={ex.id} style={{ marginTop: 10, border: `0.5px solid ${chg ? "#d97706" : "#1e1e1e"}`, borderRadius: 7, overflow: "hidden", opacity: includedInLog ? 1 : 0.92, position: quickLog ? "relative" : "static" }}>
+      <div key={ex.id} data-gym-item="strength" style={{ marginTop: 10, border: `0.5px solid ${chg ? "#d97706" : "#1e1e1e"}`, borderRadius: 7, overflow: "hidden", opacity: includedInLog ? 1 : 0.92, position: quickLog ? "relative" : "static" }}>
         {quickLog ? (
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 12px", borderBottom: "1px solid #0d0e1c", minHeight: 40, background: checkedExIds?.has(ex.id) ? "rgba(74,158,232,0.06)" : "transparent" }}>
             <input
@@ -9147,7 +9202,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                 onClick={e => e.stopPropagation()}
                 style={{ accentColor: "#4a9ee8", width: 14, height: 14, cursor: "pointer" }}
               />
-              <span style={{ fontSize: 13, fontWeight: 600, color: "#d8d8d8" }}>{ex.n}</span>
+              <span style={{ fontSize: 13, fontWeight: 600, color: "#d8d8d8" }}>{ex.n}</span><span data-gym-rx="" style={{display:"none",fontSize:13,fontWeight:700,color:"#bae6fd"}}>{displaySummary}</span>
               <button
                 onClick={launchExerciseTimer}
                 title="Timer for this exercise"
@@ -9221,7 +9276,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
         <div style={{ fontSize: 10, fontWeight: 700, color: "#7F77DD", background: "rgba(127,119,221,0.12)", borderRadius: 4, padding: "2px 8px", display: "inline-block", marginBottom: 10 }}>{cd.goal}</div>
 
         {prescribedSessions.map((ps, pi) => (
-          <div key={pi} style={{ marginBottom: 8, padding: "8px 10px", background: "#0d0d0d", borderRadius: 6, border: `0.5px solid ${modColor[ps.mod] || "#333"}44` }}>
+          <div key={pi} data-gym-item="cardio" style={{ marginBottom: 8, padding: "8px 10px", background: "#0d0d0d", borderRadius: 6, border: `0.5px solid ${modColor[ps.mod] || "#333"}44` }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
               <div style={{ padding: "2px 8px", borderRadius: 20, fontSize: 10, fontWeight: 700, background: `${modColor[ps.mod] || "#888"}22`, color: modColor[ps.mod] || "#888" }}>{modLabel[ps.mod] || ps.mod}</div>
               <div style={{ fontSize: 12, fontWeight: 600, color: "#d8d8d8" }}>{ps.type}</div>
@@ -9286,7 +9341,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           const targetLabel = [target?.type, target?.intensity].filter(Boolean).join(" · ")
           const cardioChecked = isChecked(day, "cardio", idx)
           return (
-            <div key={idx} style={{ marginBottom: 10, padding: "10px 12px", border: `0.5px solid #1e1e1e`, borderRadius: 7, background: "#0a0a0a" }}>
+            <div key={idx} data-gym-item="cardio" style={{ marginBottom: 10, padding: "10px 12px", border: `0.5px solid #1e1e1e`, borderRadius: 7, background: "#0a0a0a" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
                 <input
                   type="checkbox"
@@ -9442,7 +9497,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
         {entries.map((entry, idx) => {
           const checked = isChecked(day, "tendon", idx)
           return (
-            <div key={`${entry.id}_${idx}`} style={{ marginBottom: 10, padding: "10px 12px", border: "0.5px solid #4a3308", borderRadius: 7, background: "linear-gradient(180deg, rgba(36,23,7,0.95) 0%, rgba(10,10,10,0.96) 100%)" }}>
+            <div key={`${entry.id}_${idx}`} data-gym-item="tendon" style={{ marginBottom: 10, padding: "10px 12px", border: "0.5px solid #4a3308", borderRadius: 7, background: "linear-gradient(180deg, rgba(36,23,7,0.95) 0%, rgba(10,10,10,0.96) 100%)" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
                 <input
                   type="checkbox"
@@ -9992,7 +10047,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   }
 
   return (
-    <div style={{ color: "#d8d8d8", position: "relative" }}>
+    <div ref={gymFocusRoot} className={gymFocus && schedView === "schedule" ? "lift-gym-focus" : ""} style={{ color: "#d8d8d8", position: "relative", "--gym-zoom":gymZoom }}>
       <input ref={importRef} type="file" accept=".json" style={{ display: "none" }} onChange={importLog} />
       {Array.isArray(scheduleFeedback) && scheduleFeedback.length > 0 && (
         <div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
@@ -10152,6 +10207,21 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 
       {schedView === "schedule" && (
         <>
+          <style>{`
+            .lift-gym-focus [data-gym-item] { overflow-wrap:anywhere; scroll-margin-block:90px; }
+            .lift-gym-focus [data-gym-item="section"] { min-height:44px; }
+            .lift-gym-focus [data-gym-active="true"] { zoom:var(--gym-zoom); outline:1px solid #38bdf8; outline-offset:-1px; border-radius:7px; background-color:#12253a; }
+            .lift-gym-focus [data-gym-active="true"] input:not([type="checkbox"]), .lift-gym-focus [data-gym-active="true"] textarea, .lift-gym-focus [data-gym-active="true"] select { min-width:0; max-width:100%; box-sizing:border-box; font-size:16px !important; }
+            .lift-gym-focus [data-gym-active="true"] button { min-height:27px; }
+            .lift-gym-focus [data-gym-active="true"] input[type="checkbox"] { min-width:18px; min-height:18px; }
+            .lift-gym-focus [data-gym-active="true"] [data-gym-rx] { display:block !important; }
+            .lift-gym-focus [data-gym-active="true"] > div { flex-wrap:wrap; }
+            .lift-gym-focus [data-gym-active="true"] [style*="color: rgb(85, 85, 85)"], .lift-gym-focus [data-gym-active="true"] [style*="color: rgb(68, 68, 68)"] { color:#b6c4d4 !important; }
+          `}</style>
+          <div style={{padding:"10px 12px",marginBottom:12,border:"1px solid "+(gymFocus?"#38bdf8":"#26384d"),borderRadius:8,background:"#111c2a"}}>
+            <button type="button" aria-pressed={gymFocus} onClick={()=>setGymFocus(v=>!v)} style={{width:"100%",minHeight:44,border:"1px solid #36516b",borderRadius:7,background:gymFocus?"#185FA5":"#17263a",color:"#fff",fontSize:15,fontWeight:700}}>{gymFocus?"Gym Focus · ON":"Gym Focus · OFF"}</button>
+            {gymFocus && <><label style={{display:"flex",alignItems:"center",gap:10,marginTop:9,fontSize:13,color:"#dbeafe"}}>Zoom <input aria-label="Gym focus magnification" type="range" min="1.2" max="2" step="0.1" value={gymZoom} onChange={e=>setGymZoom(Number(e.target.value))} style={{flex:1,minWidth:0}}/> {Math.round(gymZoom*100)}%</label><div style={{fontSize:12,color:"#b6c4d4",marginTop:5}}>Scroll to magnify the nearest item. Tap an exercise to open its existing editor. All logging controls are unchanged.</div></>}
+          </div>
           {/* Day header */}
           <div style={{ marginBottom: 14, paddingBottom: 10, borderBottom: "1px solid #1a1a1a" }}>
             <div style={{ fontSize: 20, fontWeight: 700, color: "#e8e8e8", lineHeight: 1 }}>
