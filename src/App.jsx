@@ -6674,55 +6674,45 @@ function SubstituteDrawer({ flag, onSelectSubstitute, onClose }) {
   )
 }
 
-function MissedWorkSuggestionsPreview({ preview }) {
+function MissedWorkSuggestionsPreview({ preview, date, day }) {
   const [debugOpen, setDebugOpen] = useState(false)
-  if (!preview?.has_preview) return null
-  const debugRows = [...(preview.actionable || []), ...(preview.excluded || [])]
-
+  const [decisions, setDecisions] = useState({})
+  const rows = preview?.actionable || []
+  const excluded = preview?.excluded || []
+  const keyFor = (row,index) => [date, row.candidate_id, row.source_exercise_id, row.action,index].join(":")
+  const visible = rows.filter((row,index) => decisions[keyFor(row,index)] !== "dismissed")
+  const buttonStyle = { padding: "7px 10px", background: "#13243a", color: "#bae6fd", border: "1px solid #36516b", borderRadius: 6, fontSize: 12, cursor: "pointer" }
+  const ask = question => window.dispatchEvent(new CustomEvent("lift-trainer-question", { detail: question }))
   return (
-    <div style={{ marginBottom: 10, padding: "10px 12px", background: "rgba(14,165,233,0.055)", border: "1px solid rgba(14,165,233,0.22)", borderRadius: 8 }}>
-      <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: "0.14em", color: "#7dd3fc", marginBottom: preview.actionable.length ? 8 : 3 }}>
-        MISSED WORK SUGGESTIONS
+    <details aria-label="AI training advisor" style={{ marginBottom: 10, padding: "10px 12px", background: "#101827", border: "1px solid #36516b", borderRadius: 8 }}>
+      <summary style={{ fontSize: 14, fontWeight: 700, color: "#bae6fd", cursor: "pointer" }}>
+        AI training advisor · {visible.length ? visible.length + " opportunities" : "Review plan"}
+      </summary>
+      <div style={{ fontSize: 11, color: "#94a3b8", margin: "8px 0" }}>
+        {day} · {date}. Suggestions from the missed-work engine. Not a recovery measurement or automatic prescription.
       </div>
-      {preview.actionable.map(row => (
-        <div key={row.candidate_id} style={{ padding: "8px 0", borderTop: "1px solid rgba(125,211,252,0.1)" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: "#e5e7eb" }}>{row.exercise_name}</div>
-            <div style={{ fontSize: 10, color: row.confidence === "possible" ? "#fbbf24" : "#7dd3fc" }}>{row.uncertainty_label}</div>
+      <button type="button" style={buttonStyle} onClick={() => ask("Review my plan for " + date + " (" + day + "). Compare recorded exercises, missed-work evidence and upcoming muscle overlap. What should I prioritize, defer or drop? Do not log or change anything.")}>Ask AI to review this day</button>
+      {!rows.length && <p style={{fontSize:12,color:"#94a3b8"}}>No eligible missed-work suggestions in the available evidence. This does not establish that all training was completed.</p>}
+      {rows.map((row,index) => {
+        const key = keyFor(row,index), decision = decisions[key]
+        if (decision === "dismissed") return <div key={key} style={{marginTop:8,fontSize:11,color:"#94a3b8"}}>{row.exercise_name} dismissed <button type="button" style={buttonStyle} onClick={() => setDecisions(prev => ({...prev,[key]:null}))}>Undo</button></div>
+        return <div key={key} style={{padding:"10px 0",borderTop:"1px solid #26384d",marginTop:8}}>
+          <div style={{fontSize:13,fontWeight:700,color:"#e2e8f0"}}>{row.exercise_name} · {row.action_label}</div>
+          <div style={{fontSize:11,color:"#94a3b8",marginTop:4}}>{row.source_session_date} · {row.omission_label} · {row.uncertainty_label}</div>
+          <div style={{fontSize:12,color:"#bae6fd",marginTop:4}}>{row.action === "use_existing_slot" ? "Prioritize existing " + row.existing_slot_name + " slot; no duplicate sets." : "Potential addition · +" + row.candidate_estimated_minutes + " min"}</div>
+          <div style={{fontSize:11,color:"#94a3b8",marginTop:3}}>{row.preview_rationale}</div>
+          {decision === "shortlisted" && <div role="status" style={{fontSize:11,color:"#86efac",marginTop:5}}>Shortlisted for review only. Schedule and log unchanged.</div>}
+          <div style={{display:"flex",flexWrap:"wrap",gap:6,marginTop:8}}>
+            <button type="button" style={buttonStyle} onClick={() => setDecisions(prev => ({...prev,[key]:decision === "shortlisted" ? null : "shortlisted"}))}>{decision === "shortlisted" ? "Undo shortlist" : "Shortlist"}</button>
+            <button type="button" style={buttonStyle} onClick={() => ask("Evaluate or modify the proposed " + row.exercise_name + " on " + date + " from " + row.source_session_date + ". Check recent direct and indirect work, the next scheduled muscle exposure, injury constraints, and whether deferring or dropping it is better. Advice only; do not log or change anything.")}>Discuss / modify</button>
+            <button type="button" style={buttonStyle} onClick={() => setDecisions(prev => ({...prev,[key]:"dismissed"}))}>Dismiss</button>
           </div>
-          <div style={{ fontSize: 10, color: "#64748b", marginTop: 2 }}>Missed {row.source_day} · {row.source_session_date} · {row.omission_label}</div>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#bae6fd", marginTop: 5 }}>
-            {row.action === "use_existing_slot" ? `Use ${row.receiving_day} ${row.existing_slot_name}` : `${row.action_label} · estimated +${row.candidate_estimated_minutes} min`}
-          </div>
-          <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>{row.preview_rationale}</div>
         </div>
-      ))}
-      {preview.excluded.length > 0 && (
-        <button onClick={() => setDebugOpen(open => !open)} style={{ marginTop: 5, padding: 0, background: "none", border: "none", color: "#64748b", fontSize: 10, cursor: "pointer", textDecoration: "underline" }}>
-          {debugOpen ? "Hide missed-work diagnostics" : "Why aren't other missed exercises suggested?"}
-        </button>
-      )}
-      {preview.excluded.length === 0 && preview.actionable.length > 0 && (
-        <button onClick={() => setDebugOpen(open => !open)} style={{ marginTop: 5, padding: 0, background: "none", border: "none", color: "#475569", fontSize: 10, cursor: "pointer" }}>
-          {debugOpen ? "Hide diagnostics" : "Diagnostics"}
-        </button>
-      )}
-      {debugOpen && (
-        <div style={{ marginTop: 8, padding: "8px", background: "#090b10", borderRadius: 6, display: "grid", gap: 8 }}>
-          {debugRows.map((row, index) => (
-            <details key={`${row.candidate_id || row.source_session_id}-${row.source_exercise_id}-${index}`}>
-              <summary style={{ fontSize: 10, color: row.action === "not_recommended" ? "#f59e0b" : "#64748b", cursor: "pointer" }}>
-                {row.exercise_name} · {row.action_label}
-              </summary>
-              <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 9, lineHeight: 1.45, color: "#64748b" }}>
-                {JSON.stringify(row.debug, null, 2)}
-              </pre>
-            </details>
-          ))}
-          <div style={{ fontSize: 9, color: "#475569" }}>Validation preview only · provisional day budgets · no schedule or volume changes</div>
-        </div>
-      )}
-    </div>
+      })}
+      {excluded.length > 0 && <button type="button" style={{...buttonStyle,marginTop:8}} onClick={() => setDebugOpen(v => !v)}>{debugOpen ? "Hide exclusions" : "Why other exercises were excluded (" + excluded.length + ")"}</button>}
+      {debugOpen && excluded.map((row,index) => <div key={index} style={{fontSize:11,color:"#94a3b8",marginTop:6}}>{row.exercise_name}: {row.preview_rationale}</div>)}
+      <div style={{fontSize:10,color:"#94a3b8",marginTop:8}}>Shortlists and dismissals are temporary on this screen; no database writes.</div>
+    </details>
   )
 }
 
@@ -10250,7 +10240,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           <div role="status" style={{ color: gymDraftWarning ? "#f87171" : "#94a3b8", fontSize: 11, marginBottom: 9 }}>
             {gymDraftWarning || (gymDraftReady ? "Workout inputs autosave on this device as you type, including when your phone sleeps. Not synced to other devices until logged." : "Waiting to restore your saved workout draft…")}
           </div>
-          <MissedWorkSuggestionsPreview preview={missedWorkPreview} />
+          <MissedWorkSuggestionsPreview key={sessionDate + activeDay} preview={missedWorkPreview} date={sessionDate} day={activeDay} />
 
           {/* Stretch */}
           {prog.stretch?.length > 0 && checklistSection(activeDay, "stretch", prog.stretch, "#7F77DD", "Stretch", "~5 min")}
@@ -19251,6 +19241,16 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
     try { return JSON.parse(localStorage.getItem(TRAINER_STORAGE_KEY) || "[]") } catch { return [] }
   })
   const [inputValue, setInputValue] = React.useState("")
+  React.useEffect(() => {
+    const openQuestion = event => {
+      if (typeof event.detail !== "string") return
+      setIsOpen(true)
+      setInputValue(event.detail)
+    }
+    window.addEventListener("lift-trainer-question", openQuestion)
+    return () => window.removeEventListener("lift-trainer-question", openQuestion)
+  }, [])
+
   const [isLoading, setIsLoading] = React.useState(false)
   const messagesEndRef = React.useRef(null)
   const inputRef = React.useRef(null)
