@@ -62,6 +62,9 @@ import {
   sanitizeOmissionDispositions,
 } from './lib/prescriptionEvidence.js'
 import { selectMissedWorkPreview } from './lib/missedWorkPreview.js'
+import { AUGUST_EXERCISE_TAXONOMY } from "./lib/missedWorkCompatibility.js"
+import { summarizeMuscleBalance } from "./lib/muscleBalance.js"
+import { rankRedistribution } from "./lib/redistribution.js"
 import { openPrimarySectionForSelectedDay } from './lib/schedulePresentation.js'
 import TrainingFocusBriefing from './components/TrainingFocusBriefing.jsx'
 import { proposeAdaptiveStrengthSession } from './lib/adaptiveStrengthSession.js'
@@ -6673,55 +6676,102 @@ function SubstituteDrawer({ flag, onSelectSubstitute, onClose }) {
   )
 }
 
-function MissedWorkSuggestionsPreview({ preview }) {
-  const [debugOpen, setDebugOpen] = useState(false)
-  if (!preview?.has_preview) return null
-  const debugRows = [...(preview.actionable || []), ...(preview.excluded || [])]
-
-  return (
-    <div style={{ marginBottom: 10, padding: "10px 12px", background: "rgba(14,165,233,0.055)", border: "1px solid rgba(14,165,233,0.22)", borderRadius: 8 }}>
-      <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: "0.14em", color: "#7dd3fc", marginBottom: preview.actionable.length ? 8 : 3 }}>
-        MISSED WORK SUGGESTIONS
+// Experimental-only planning journal. Deliberately does not call schedule persistence.
+function BetaWorkoutDraft({ candidates = [], date, userId }) {
+  const storageKey = "lift-beta-advisor-v1:" + (userId || "local")
+  const [journal,setJournal] = useState(() => {
+    try { const v=JSON.parse(localStorage.getItem(storageKey)||"[]"); return Array.isArray(v)?v:[] } catch { return [] }
+  })
+  const [editing,setEditing] = useState(null)
+  const [feedback,setFeedback] = useState("")
+  const [notice,setNotice] = useState("")
+  const update = entry => {
+    const next=[...journal, {...entry, at:new Date().toISOString()}]
+    try { localStorage.setItem(storageKey,JSON.stringify(next)); setJournal(next);setNotice("Saved to this beta browser only.") }
+    catch {setNotice("Could not save draft on this device. Nothing written.")}
+  }
+  const latest = Object.fromEntries(journal.filter(e=>e.candidate_id).map(e=>[e.candidate_id,e]))
+  const accepted = Object.values(latest).filter(e=>e.action==="accepted")
+  const btn={padding:"8px 10px",border:"1px solid #36516b",borderRadius:6,background:"#13243a",color:"#bae6fd",fontSize:12,cursor:"pointer"}
+  const labels=Object.fromEntries(Object.values(PLAN).flatMap(p=>[...(p.sections||[]).flatMap(s=>s.ex||[]),...(p.tendon||[])]).map(e=>[e.id,e.name]))
+  const begin=(c,o,previous=null)=>{setEditing({candidate_id:c.candidate_id,id:c.id,name:labels[c.id]||c.id,date:o.receiving_date,mode:o.action,sets:previous?.sets||"1",reps:previous?.reps||"",load:previous?.load||"",reason:""});setNotice("")}
+  const save=()=>{
+    if(!editing)return
+    const c=candidates.find(c=>c.candidate_id===editing.candidate_id)
+    const o=c?.options.find(o=>o.receiving_date===editing.date&&o.action===editing.mode&&o.action!=="not_recommended")
+    if(!o){setNotice("This option is no longer eligible; review again.");return}
+    if(editing.mode==="add"&&(!/^[1-3]$/.test(editing.sets)||!editing.reps.trim()||!editing.load.trim())){setNotice("Enter 1–3 sets, repetitions and load (or BW).");return}
+    update({...editing,action:"accepted"});setEditing(null)
+  }
+  return <details style={{marginTop:10}}><summary style={{fontSize:13,fontWeight:700,color:"#bae6fd",cursor:"pointer"}}>Beta workout draft · {accepted.filter(e=>e.date===date).length} accepted for this date</summary>
+    <p style={{fontSize:11,color:"#94a3b8"}}>Test decisions without changing the original program or shared workout records. Accepted items are a separate editable checklist, not completed exercises. Log your actual session in the stable app.</p>
+    {candidates.map(c=>{
+      const prev=latest[c.candidate_id], eligible=c.options.filter(o=>o.action!=="not_recommended")
+      return <div key={c.candidate_id} style={{borderTop:"1px solid #26384d",padding:"8px 0",fontSize:12,color:"#e2e8f0"}}>
+        <strong>{labels[c.id]||c.id}</strong> · missed {c.source_date}
+        {prev?.action==="dismissed"?<div>Dismissed: {prev.reason||"no reason supplied"} <button type="button" style={btn} onClick={()=>update({candidate_id:c.candidate_id,action:"undone"})}>Undo</button></div>:<>
+          {eligible.length?eligible.map(o=><button key={o.receiving_date} type="button" style={{...btn,margin:"4px 4px 0 0"}} onClick={()=>begin(c,o,prev)}>{o.receiving_date} · {o.action==="add"?"Consider addition":"Use scheduled slot"}</button>):<div style={{color:"#94a3b8"}}>No eligible placement.</div>}
+          <button type="button" style={{...btn,marginTop:4}} onClick={()=>{const reason=window.prompt("Optional reason for dismissal","");if(reason!==null)update({candidate_id:c.candidate_id,id:c.id,action:"dismissed",reason})}}>Dismiss</button>
+        </>}
       </div>
-      {preview.actionable.map(row => (
-        <div key={row.candidate_id} style={{ padding: "8px 0", borderTop: "1px solid rgba(125,211,252,0.1)" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: "#e5e7eb" }}>{row.exercise_name}</div>
-            <div style={{ fontSize: 10, color: row.confidence === "possible" ? "#fbbf24" : "#7dd3fc" }}>{row.uncertainty_label}</div>
+    })}
+    {editing&&<div style={{padding:10,background:"#0b1020",borderRadius:8,marginTop:8,color:"#e2e8f0",fontSize:12}}>
+      <strong>{editing.name} · {editing.date}</strong>
+      <div style={{marginTop:6}}>{editing.mode==="use_existing_slot"?"Prioritize existing slot; no extra sets.":"Enter conservative trial dose; confirm symptoms and equipment."}</div>
+      {editing.mode==="add"&&<div style={{display:"grid",gridTemplateColumns:"repeat(3,minmax(0,1fr))",gap:6,marginTop:6}}>{[["sets","Sets"],["reps","Reps"],["load","Load (lb/BW)"]].map(([k,label])=><label key={k}>{label}<input value={editing[k]} onChange={e=>setEditing(p=>({...p,[k]:e.target.value}))} style={{width:"100%",boxSizing:"border-box",padding:7,background:"#18243a",color:"white",border:"1px solid #36516b",borderRadius:5}}/></label>)}</div>}
+      <button type="button" style={{...btn,marginTop:8}} onClick={save}>Accept into beta draft</button> <button type="button" style={btn} onClick={()=>setEditing(null)}>Cancel</button>
+    </div>}
+    {accepted.map(e=><div key={e.candidate_id} style={{marginTop:8,padding:8,background:"#13251d",borderRadius:6,color:"#d1fae5",fontSize:12}}>
+      <strong>{e.name} · {e.date}</strong><div>{e.mode==="add"?e.sets+" × "+e.reps+" @ "+e.load:"Prioritize existing slot (no extra sets)"}</div>
+      <button type="button" style={btn} onClick={()=>update({candidate_id:e.candidate_id,id:e.id,action:"undone"})}>Undo acceptance</button>
+    </div>)}
+    <div style={{marginTop:10}}><label style={{fontSize:12,color:"#bae6fd"}}>Gym beta feedback<textarea value={feedback} onChange={e=>setFeedback(e.target.value)} placeholder="What worked? What was wrong or missing?" style={{display:"block",width:"100%",boxSizing:"border-box",minHeight:65,background:"#0b1020",color:"white",border:"1px solid #36516b",borderRadius:6,padding:8}}/></label><button type="button" style={btn} disabled={!feedback.trim()} onClick={()=>{update({action:"feedback",date,reason:feedback.trim()});setFeedback("")}}>Save feedback</button> <button type="button" style={btn} onClick={async()=>{try{await navigator.clipboard.writeText(JSON.stringify(journal,null,2));setNotice("Copied beta decisions and feedback.")}catch{setNotice("Clipboard unavailable; use the visible draft.")}}}>Copy beta journal</button></div>
+    {notice&&<p role="status" style={{fontSize:11,color:"#fbbf24"}}>{notice}</p>}
+  </details>
+}
+
+function MissedWorkSuggestionsPreview({ preview, date, day, muscleBalance, redistribution = [], userId }) {
+  const [debugOpen, setDebugOpen] = useState(false)
+  const [decisions, setDecisions] = useState({})
+  const rows = preview?.actionable || []
+  const excluded = preview?.excluded || []
+  const keyFor = (row,index) => [date, row.candidate_id, row.source_exercise_id, row.action,index].join(":")
+  const visible = rows.filter((row,index) => decisions[keyFor(row,index)] !== "dismissed")
+  const buttonStyle = { padding: "7px 10px", background: "#13243a", color: "#bae6fd", border: "1px solid #36516b", borderRadius: 6, fontSize: 12, cursor: "pointer" }
+  const ask = question => window.dispatchEvent(new CustomEvent("lift-trainer-question", { detail: question }))
+  return (
+    <details aria-label="AI training advisor" style={{ marginBottom: 10, padding: "10px 12px", background: "#101827", border: "1px solid #36516b", borderRadius: 8 }}>
+      <summary style={{ fontSize: 14, fontWeight: 700, color: "#bae6fd", cursor: "pointer" }}>
+        AI training advisor · {visible.length ? visible.length + " opportunities" : "Review plan"}
+      </summary>
+      <div style={{ fontSize: 11, color: "#94a3b8", margin: "8px 0" }}>
+        {day} · {date}. Suggestions from the missed-work engine. Not a recovery measurement or automatic prescription.
+      </div>
+      <button type="button" style={buttonStyle} onClick={() => ask("Review my plan for " + date + " (" + day + "). Compare recorded exercises, missed-work evidence and upcoming muscle overlap. What should I prioritize, defer or drop? Do not log or change anything.")}>Ask AI to review this day</button>
+      <details style={{marginTop:10}}><summary style={{fontSize:12,color:"#bae6fd",cursor:"pointer"}}>Muscle balance · rolling 7 days</summary><div style={{fontSize:10,color:"#94a3b8",margin:"6px 0"}}>Recorded sets / next 7 days of full plan. Overlap and light work are separate. Not remaining weekly targets.</div><div style={{overflowX:"auto"}}><table style={{width:"100%",fontSize:11,color:"#e2e8f0",textAlign:"left",borderCollapse:"collapse"}}><thead><tr><th>Muscle</th><th>Direct</th><th>Overlap</th><th>Light</th><th>Next exposure</th></tr></thead><tbody>{(muscleBalance?.groups || []).map(g=><tr key={g.name}><td style={{padding:"5px 3px"}}>{g.name}</td><td>{g.loggedDirect}/{g.plannedDirect}</td><td>{g.loggedOverlap}/{g.plannedOverlap}</td><td>{g.loggedRehab}/{g.plannedRehab}</td><td>{g.nextExposure || "—"}</td></tr>)}</tbody></table></div><p style={{fontSize:10,color:"#94a3b8"}}>{muscleBalance?.recordedDates?.length || 0}/7 days with schedule records. {muscleBalance?.unknown?.length || 0} unmapped or uncertain entries. Zero means no counted sets, not proof of no training.</p></details>
+      <details style={{marginTop:10}}><summary style={{fontSize:12,color:"#bae6fd",cursor:"pointer"}}>Compare receiving days · {redistribution.length} candidates</summary>{!redistribution.length && <p style={{fontSize:11,color:"#94a3b8"}}>No eligible historical omissions found.</p>}{redistribution.map(c=><div key={c.candidate_id} style={{marginTop:8,padding:8,border:"1px solid #26384d",borderRadius:6}}><div style={{fontSize:12,color:"#e2e8f0"}}>{c.id} · missed {c.source_date}</div><div style={{fontSize:12,color:"#bae6fd"}}>{c.recovered?"Matching work recorded; verify recovery of missed volume":c.best?c.best.receiving_date+" · "+c.best.action.replaceAll("_"," "):"Drop or defer; no eligible placement"}</div>{c.options.map(o=><div key={o.receiving_date} style={{fontSize:10,color:"#94a3b8",marginTop:4}}>{o.receiving_date}: {o.action.replaceAll("_"," ")}. {[...o.hard_exclusions,...o.notes].join("; ") || o.rationale}</div>)}</div>)}<p style={{fontSize:10,color:"#94a3b8"}}>Independent alternatives, not an instruction to add all candidates. Calendar-day spacing is not recovery clearance.</p></details>
+      <BetaWorkoutDraft key={userId || "local"} candidates={redistribution} date={date} userId={userId} />
+      {!rows.length && <p style={{fontSize:12,color:"#94a3b8"}}>No eligible missed-work suggestions in the available evidence. This does not establish that all training was completed.</p>}
+      {rows.map((row,index) => {
+        const key = keyFor(row,index), decision = decisions[key]
+        if (decision === "dismissed") return <div key={key} style={{marginTop:8,fontSize:11,color:"#94a3b8"}}>{row.exercise_name} dismissed <button type="button" style={buttonStyle} onClick={() => setDecisions(prev => ({...prev,[key]:null}))}>Undo</button></div>
+        return <div key={key} style={{padding:"10px 0",borderTop:"1px solid #26384d",marginTop:8}}>
+          <div style={{fontSize:13,fontWeight:700,color:"#e2e8f0"}}>{row.exercise_name} · {row.action_label}</div>
+          <div style={{fontSize:11,color:"#94a3b8",marginTop:4}}>{row.source_session_date} · {row.omission_label} · {row.uncertainty_label}</div>
+          <div style={{fontSize:12,color:"#bae6fd",marginTop:4}}>{row.action === "use_existing_slot" ? "Prioritize existing " + row.existing_slot_name + " slot; no duplicate sets." : "Potential addition · +" + row.candidate_estimated_minutes + " min"}</div>
+          <div style={{fontSize:11,color:"#94a3b8",marginTop:3}}>{row.preview_rationale}</div>
+          {decision === "shortlisted" && <div role="status" style={{fontSize:11,color:"#86efac",marginTop:5}}>Shortlisted for review only. Schedule and log unchanged.</div>}
+          <div style={{display:"flex",flexWrap:"wrap",gap:6,marginTop:8}}>
+            <button type="button" style={buttonStyle} onClick={() => setDecisions(prev => ({...prev,[key]:decision === "shortlisted" ? null : "shortlisted"}))}>{decision === "shortlisted" ? "Undo shortlist" : "Shortlist"}</button>
+            <button type="button" style={buttonStyle} onClick={() => ask("Evaluate or modify the proposed " + row.exercise_name + " on " + date + " from " + row.source_session_date + ". Check recent direct and indirect work, the next scheduled muscle exposure, injury constraints, and whether deferring or dropping it is better. Advice only; do not log or change anything.")}>Discuss / modify</button>
+            <button type="button" style={buttonStyle} onClick={() => setDecisions(prev => ({...prev,[key]:"dismissed"}))}>Dismiss</button>
           </div>
-          <div style={{ fontSize: 10, color: "#64748b", marginTop: 2 }}>Missed {row.source_day} · {row.source_session_date} · {row.omission_label}</div>
-          <div style={{ fontSize: 11, fontWeight: 700, color: "#bae6fd", marginTop: 5 }}>
-            {row.action === "use_existing_slot" ? `Use ${row.receiving_day} ${row.existing_slot_name}` : `${row.action_label} · estimated +${row.candidate_estimated_minutes} min`}
-          </div>
-          <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>{row.preview_rationale}</div>
         </div>
-      ))}
-      {preview.excluded.length > 0 && (
-        <button onClick={() => setDebugOpen(open => !open)} style={{ marginTop: 5, padding: 0, background: "none", border: "none", color: "#64748b", fontSize: 10, cursor: "pointer", textDecoration: "underline" }}>
-          {debugOpen ? "Hide missed-work diagnostics" : "Why aren't other missed exercises suggested?"}
-        </button>
-      )}
-      {preview.excluded.length === 0 && preview.actionable.length > 0 && (
-        <button onClick={() => setDebugOpen(open => !open)} style={{ marginTop: 5, padding: 0, background: "none", border: "none", color: "#475569", fontSize: 10, cursor: "pointer" }}>
-          {debugOpen ? "Hide diagnostics" : "Diagnostics"}
-        </button>
-      )}
-      {debugOpen && (
-        <div style={{ marginTop: 8, padding: "8px", background: "#090b10", borderRadius: 6, display: "grid", gap: 8 }}>
-          {debugRows.map((row, index) => (
-            <details key={`${row.candidate_id || row.source_session_id}-${row.source_exercise_id}-${index}`}>
-              <summary style={{ fontSize: 10, color: row.action === "not_recommended" ? "#f59e0b" : "#64748b", cursor: "pointer" }}>
-                {row.exercise_name} · {row.action_label}
-              </summary>
-              <pre style={{ margin: "6px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 9, lineHeight: 1.45, color: "#64748b" }}>
-                {JSON.stringify(row.debug, null, 2)}
-              </pre>
-            </details>
-          ))}
-          <div style={{ fontSize: 9, color: "#475569" }}>Validation preview only · provisional day budgets · no schedule or volume changes</div>
-        </div>
-      )}
-    </div>
+      })}
+      {excluded.length > 0 && <button type="button" style={{...buttonStyle,marginTop:8}} onClick={() => setDebugOpen(v => !v)}>{debugOpen ? "Hide exclusions" : "Why other exercises were excluded (" + excluded.length + ")"}</button>}
+      {debugOpen && excluded.map((row,index) => <div key={index} style={{fontSize:11,color:"#94a3b8",marginTop:6}}>{row.exercise_name}: {row.preview_rationale}</div>)}
+      <div style={{fontSize:10,color:"#94a3b8",marginTop:8}}>Shortlists and dismissals are temporary on this screen; no database writes.</div>
+    </details>
   )
 }
 
@@ -6730,6 +6780,61 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   const isMobileLayout = useIsMobile()
   const [activeDay, setActiveDay] = useState(todayDayKey())
   const [schedView, setSchedView] = useState("schedule")
+  const gymFocusRoot = useRef(null)
+  const [gymFocus, setGymFocus] = useState(() => {
+    try { return localStorage.getItem("lift-gym-focus") === "1" } catch { return false }
+  })
+  const [gymZoom, setGymZoom] = useState(() => {
+    try { return Math.max(1.2, Math.min(2, Number(localStorage.getItem("lift-gym-zoom")) || 1.6)) } catch { return 1.6 }
+  })
+  useEffect(() => {
+    try { localStorage.setItem("lift-gym-focus", gymFocus ? "1" : "0"); localStorage.setItem("lift-gym-zoom", String(gymZoom)) } catch {}
+  }, [gymFocus, gymZoom])
+  useEffect(() => {
+    const root = gymFocusRoot.current
+    if (!root || !gymFocus || schedView !== "schedule") return
+    let focused = null, timer = null, lockedUntil = 0
+    const clear = () => { if (focused) focused.removeAttribute("data-gym-active"); focused = null }
+    const choose = (next) => {
+      if (!next || next === focused || root.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox]), textarea, select")) return
+      const before = next.getBoundingClientRect().top
+      clear()
+      focused = next
+      next.setAttribute("data-gym-active","true")
+      lockedUntil = Date.now() + 350
+      const delta = next.getBoundingClientRect().top - before
+      if (Math.abs(delta) > 2) {
+        let scroller = next.parentElement
+        while (scroller && scroller !== document.body && !(/auto|scroll/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight)) scroller = scroller.parentElement
+        if (scroller && scroller !== document.body) scroller.scrollTop += delta
+        else window.scrollBy(0, delta)
+      }
+    }
+    const update = () => {
+      if (Date.now() < lockedUntil) return
+      const h = window.visualViewport?.height || window.innerHeight, center = h * 0.48
+      const visible = Array.from(root.querySelectorAll("[data-gym-item]")).map(node => ({node,rect:node.getBoundingClientRect()})).filter(({rect}) => rect.height > 0 && rect.bottom > 65 && rect.top < h - 35)
+      if (!visible.length) { clear(); return }
+      const score = ({rect}) => Math.max(rect.top-center,center-rect.bottom,0) * 10 + Math.abs((rect.top+rect.bottom)/2-center)*0.08
+      visible.sort((a,b)=>score(a)-score(b))
+      choose(visible[0].node)
+    }
+    const schedule = () => { clearTimeout(timer); timer = setTimeout(update, 160) }
+    const tap = event => {
+      const node = event.target.closest?.("[data-gym-item]")
+      if (node && root.contains(node) && !event.target.closest("input,button,select,textarea,a,label")) choose(node)
+      schedule()
+    }
+    const observer = new MutationObserver(records => {
+      if(records.some(record=>record.type==="childList")) schedule()
+    })
+    observer.observe(root,{childList:true,subtree:true})
+    document.addEventListener("scroll",schedule,true)
+    window.addEventListener("resize",schedule)
+    root.addEventListener("click",tap)
+    schedule()
+    return () => { clearTimeout(timer); clear(); observer.disconnect(); document.removeEventListener("scroll",schedule,true); window.removeEventListener("resize",schedule); root.removeEventListener("click",tap) }
+  }, [gymFocus, gymZoom, activeDay, schedView])
   const [logView, setLogView] = useState("list")
   const [expandedLog, setExpandedLog] = useState({})
   const [toast, setToast] = useState(null)
@@ -8810,7 +8915,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   }
   // ── Styles ─────────────────────────────────────────────────────────────
   const secHdr = (key, label, dot, meta) => (
-    <div onClick={() => toggleSection(key)}
+    <div data-gym-item="section" onClick={() => toggleSection(key)}
       style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 14px", cursor: "pointer", borderBottom: openSections[key] ? "1px solid #1a1a1a" : "none" }}>
       <div style={{ width: 8, height: 8, borderRadius: "50%", background: dot, flexShrink: 0 }} />
       <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.1em", textTransform: "uppercase", color: dot }}>{label}</span>
@@ -8876,7 +8981,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
             const customIdx = i - (items || []).length
             const checked = isChecked(day, section, i)
             return (
-              <div key={i} style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "5px 0", borderBottom: i < allItems.length - 1 ? "1px solid #111" : "none" }}>
+              <div key={i} data-gym-item="checklist" style={{ display: "flex", alignItems: "flex-start", gap: 10, padding: "5px 0", borderBottom: i < allItems.length - 1 ? "1px solid #111" : "none" }}>
                 <input type="checkbox" checked={checked} onChange={() => toggleCheck(day, section, i)}
                   style={{ marginTop: 3, flexShrink: 0, accentColor: dot }} />
                 <div style={{ flex: 1, opacity: checked ? 0.5 : 1 }}>
@@ -9039,7 +9144,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     )
 
     return (
-      <div key={ex.id} style={{ marginTop: 10, border: `0.5px solid ${chg ? "#d97706" : "#1e1e1e"}`, borderRadius: 7, overflow: "hidden", opacity: includedInLog ? 1 : 0.92, position: quickLog ? "relative" : "static" }}>
+      <div key={ex.id} data-gym-item="strength" style={{ marginTop: 10, border: `0.5px solid ${chg ? "#d97706" : "#1e1e1e"}`, borderRadius: 7, overflow: "hidden", opacity: includedInLog ? 1 : 0.92, position: quickLog ? "relative" : "static" }}>
         {quickLog ? (
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 12px", borderBottom: "1px solid #0d0e1c", minHeight: 40, background: checkedExIds?.has(ex.id) ? "rgba(74,158,232,0.06)" : "transparent" }}>
             <input
@@ -9097,7 +9202,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                 onClick={e => e.stopPropagation()}
                 style={{ accentColor: "#4a9ee8", width: 14, height: 14, cursor: "pointer" }}
               />
-              <span style={{ fontSize: 13, fontWeight: 600, color: "#d8d8d8" }}>{ex.n}</span>
+              <span style={{ fontSize: 13, fontWeight: 600, color: "#d8d8d8" }}>{ex.n}</span><span data-gym-rx="" style={{display:"none",fontSize:13,fontWeight:700,color:"#bae6fd"}}>{displaySummary}</span>
               <button
                 onClick={launchExerciseTimer}
                 title="Timer for this exercise"
@@ -9171,7 +9276,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
         <div style={{ fontSize: 10, fontWeight: 700, color: "#7F77DD", background: "rgba(127,119,221,0.12)", borderRadius: 4, padding: "2px 8px", display: "inline-block", marginBottom: 10 }}>{cd.goal}</div>
 
         {prescribedSessions.map((ps, pi) => (
-          <div key={pi} style={{ marginBottom: 8, padding: "8px 10px", background: "#0d0d0d", borderRadius: 6, border: `0.5px solid ${modColor[ps.mod] || "#333"}44` }}>
+          <div key={pi} data-gym-item="cardio" style={{ marginBottom: 8, padding: "8px 10px", background: "#0d0d0d", borderRadius: 6, border: `0.5px solid ${modColor[ps.mod] || "#333"}44` }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
               <div style={{ padding: "2px 8px", borderRadius: 20, fontSize: 10, fontWeight: 700, background: `${modColor[ps.mod] || "#888"}22`, color: modColor[ps.mod] || "#888" }}>{modLabel[ps.mod] || ps.mod}</div>
               <div style={{ fontSize: 12, fontWeight: 600, color: "#d8d8d8" }}>{ps.type}</div>
@@ -9236,7 +9341,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           const targetLabel = [target?.type, target?.intensity].filter(Boolean).join(" · ")
           const cardioChecked = isChecked(day, "cardio", idx)
           return (
-            <div key={idx} style={{ marginBottom: 10, padding: "10px 12px", border: `0.5px solid #1e1e1e`, borderRadius: 7, background: "#0a0a0a" }}>
+            <div key={idx} data-gym-item="cardio" style={{ marginBottom: 10, padding: "10px 12px", border: `0.5px solid #1e1e1e`, borderRadius: 7, background: "#0a0a0a" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
                 <input
                   type="checkbox"
@@ -9392,7 +9497,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
         {entries.map((entry, idx) => {
           const checked = isChecked(day, "tendon", idx)
           return (
-            <div key={`${entry.id}_${idx}`} style={{ marginBottom: 10, padding: "10px 12px", border: "0.5px solid #4a3308", borderRadius: 7, background: "linear-gradient(180deg, rgba(36,23,7,0.95) 0%, rgba(10,10,10,0.96) 100%)" }}>
+            <div key={`${entry.id}_${idx}`} data-gym-item="tendon" style={{ marginBottom: 10, padding: "10px 12px", border: "0.5px solid #4a3308", borderRadius: 7, background: "linear-gradient(180deg, rgba(36,23,7,0.95) 0%, rgba(10,10,10,0.96) 100%)" }}>
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
                 <input
                   type="checkbox"
@@ -9942,7 +10047,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   }
 
   return (
-    <div style={{ color: "#d8d8d8", position: "relative" }}>
+    <div ref={gymFocusRoot} className={gymFocus && schedView === "schedule" ? "lift-gym-focus" : ""} style={{ color: "#d8d8d8", position: "relative", "--gym-zoom":gymZoom }}>
       <input ref={importRef} type="file" accept=".json" style={{ display: "none" }} onChange={importLog} />
       {Array.isArray(scheduleFeedback) && scheduleFeedback.length > 0 && (
         <div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
@@ -10102,6 +10207,21 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 
       {schedView === "schedule" && (
         <>
+          <style>{`
+            .lift-gym-focus [data-gym-item] { overflow-wrap:anywhere; scroll-margin-block:90px; }
+            .lift-gym-focus [data-gym-item="section"] { min-height:44px; }
+            .lift-gym-focus [data-gym-active="true"] { zoom:var(--gym-zoom); outline:1px solid #38bdf8; outline-offset:-1px; border-radius:7px; background-color:#12253a; }
+            .lift-gym-focus [data-gym-active="true"] input:not([type="checkbox"]), .lift-gym-focus [data-gym-active="true"] textarea, .lift-gym-focus [data-gym-active="true"] select { min-width:0; max-width:100%; box-sizing:border-box; font-size:16px !important; }
+            .lift-gym-focus [data-gym-active="true"] button { min-height:27px; }
+            .lift-gym-focus [data-gym-active="true"] input[type="checkbox"] { min-width:18px; min-height:18px; }
+            .lift-gym-focus [data-gym-active="true"] [data-gym-rx] { display:block !important; }
+            .lift-gym-focus [data-gym-active="true"] > div { flex-wrap:wrap; }
+            .lift-gym-focus [data-gym-active="true"] [style*="color: rgb(85, 85, 85)"], .lift-gym-focus [data-gym-active="true"] [style*="color: rgb(68, 68, 68)"] { color:#b6c4d4 !important; }
+          `}</style>
+          <div style={{padding:"10px 12px",marginBottom:12,border:"1px solid "+(gymFocus?"#38bdf8":"#26384d"),borderRadius:8,background:"#111c2a"}}>
+            <button type="button" aria-pressed={gymFocus} onClick={()=>setGymFocus(v=>!v)} style={{width:"100%",minHeight:44,border:"1px solid #36516b",borderRadius:7,background:gymFocus?"#185FA5":"#17263a",color:"#fff",fontSize:15,fontWeight:700}}>{gymFocus?"Gym Focus · ON":"Gym Focus · OFF"}</button>
+            {gymFocus && <><label style={{display:"flex",alignItems:"center",gap:10,marginTop:9,fontSize:13,color:"#dbeafe"}}>Zoom <input aria-label="Gym focus magnification" type="range" min="1.2" max="2" step="0.1" value={gymZoom} onChange={e=>setGymZoom(Number(e.target.value))} style={{flex:1,minWidth:0}}/> {Math.round(gymZoom*100)}%</label><div style={{fontSize:12,color:"#b6c4d4",marginTop:5}}>Scroll to magnify the nearest item. Tap an exercise to open its existing editor. All logging controls are unchanged.</div></>}
+          </div>
           {/* Day header */}
           <div style={{ marginBottom: 14, paddingBottom: 10, borderBottom: "1px solid #1a1a1a" }}>
             <div style={{ fontSize: 20, fontWeight: 700, color: "#e8e8e8", lineHeight: 1 }}>
@@ -10249,7 +10369,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           <div role="status" style={{ color: gymDraftWarning ? "#f87171" : "#94a3b8", fontSize: 11, marginBottom: 9 }}>
             {gymDraftWarning || (gymDraftReady ? "Workout inputs autosave on this device as you type, including when your phone sleeps. Not synced to other devices until logged." : "Waiting to restore your saved workout draft…")}
           </div>
-          <MissedWorkSuggestionsPreview preview={missedWorkPreview} />
+          <MissedWorkSuggestionsPreview key={sessionDate + activeDay} userId={session?.user?.id} preview={missedWorkPreview} date={sessionDate} day={activeDay} muscleBalance={JSON.parse(buildTrainerScheduleEvidence({schedLog,ocItems,now:new Date(sessionDate+"T12:00:00")})).muscle_balance} redistribution={rankRedistribution({sessions:schedLog||[],today:sessionDate,currentPlan:PLAN,currentCardio:CARDIO,ocState:ocItems,readiness:progressionReadiness,customPlan:Object.fromEntries(Array.from({length:7},(_,i)=>{const d=new Date(sessionDate+"T12:00:00");d.setDate(d.getDate()+i);const date=trainerLocalDate(d),day=DAY_KEYS_BY_JS_DAY[d.getDay()];return [date,(customExercises[day]||[]).filter(e=>!e.one_off_date||e.one_off_date===date).map(e=>e.id)]}))})} />
 
           {/* Stretch */}
           {prog.stretch?.length > 0 && checklistSection(activeDay, "stretch", prog.stretch, "#7F77DD", "Stretch", "~5 min")}
@@ -18861,7 +18981,7 @@ const dexaRegionalPct = DEXA_REGIONAL.map(s => ({
 
 // ── LIFT Trainer Panel ─────────────────────────────────────────────────────
 const TRAINER_STORAGE_KEY = "lift-trainer-chat"
-const getTrainerSystemPrompt = () => `You are LIFT Trainer, an AI training assistant with full access to Andrés Vidal-Gadea's longitudinal fitness data. Respond with the directness and precision of a sports scientist, not a generic coach. No decorative praise. No hedging. Separate observed data from inference. Quantify uncertainty where relevant.
+const getTrainerSystemPrompt = () => `You are LIFT Trainer, an AI training assistant with full access to Andrés Vidal-Gadea's longitudinal fitness data. Respond with the directness and precision of a sports scientist, not a generic coach. No decorative praise. State material uncertainty explicitly. Separate observed data from inference. Quantify uncertainty where relevant.
 
 ABOUT ANDRÉS
 Age 50, scientist at an R2 institution in Normal IL. On tirzepatide (GLP-1/GIP, currently 10 mg) since November 2024 for weight loss. Governing training principle: leave every session better than you entered it.
@@ -18886,34 +19006,8 @@ Pre-run ibuprofen is part of an explicitly recommended twice-daily anti-inflamma
 The rowing machine causes passive MTP dorsiflexion at the catch regardless of technique and is incompatible with the current protocol until 3 consecutive score-0 sessions are achieved.
 Left leg lean mass was flat Aug–Apr while right leg gained 9.0%, confirming chronic unilateral unloading. DEXA in September will test whether left leg closes the gap after MTP resolves.
 
-WEEKLY TRAINING STRUCTURE (KNR suspended — all sessions YMCA until September 2026)
-Monday: Chest & Triceps + Long Bike (YMCA) — Chest press, Incline press, Flys, Pull-down 170 lb, Chin-ups BW, Lateral raise, Rear delt fly, Face pull, Triceps pulldown/overhead/pushdown, Hammer curls, Biceps reverse, Pallof press
-Tuesday: Legs + Swim (YMCA) — Hip thrust, Leg press bilateral + left-only unilateral, KB RDL, Hip drive marches, Leg extension bilateral + left-only, Plank, Dead bugs
-Wednesday: Rest — tendon protocol only at home, no strength, no structured cardio
-Thursday: Back & Arms + Run (YMCA) — Cable row SA 200 lb × 8r, Lat pulldown 180 lb × 8r, Straight arm pulldown, Inverted row, Shoulder press 90 lb plate-loaded, Biceps curl 80 lb, Hammer curl 60 lb, Suitcase carry 70 lb, Chin-ups BW × 7r, Hanging leg raises [added May 2026]
-Friday: Legs Volume + Hip + Swim (YMCA) — Cable crossover 40 lb, Hip abductor 120 lb, Hip adductor 90 lb, KB swing, Hip thrust, RDL 70 lb, Back extension [added May 2026], Hamstring eccentric curl 45 lb, Pallof press, Russian twists
-Saturday: Long swim (YMCA)
-Sunday: Long run — Zone 2 · MTP protocol applies
-
-CURRENT WORKING LOADS (May 2026 — verified session data)
-Chest press: 110 lb × 6r | Incline press DB: 90 lb × 6r | Pull-down: 170 lb × 6r
-Chin-ups: BW × 6r unassisted, 3 sets on both Monday and Thursday — GOAL ACHIEVED
-Lateral raise: 15 lb × 8r | Rear delt fly: 25 lb × 8r | Face pull: 45 lb × 8r
-Triceps pulldown: 50 lb × 8r | Triceps overhead: 30 lb × 8r | Cable incline pushdown: 40 lb × 6r
-Biceps curl: 80 lb × 6r (Thu heavy) | Hammer curl: 60 lb × 6r | Biceps reverse: 35 lb × 6r
-Cable row SA: 200 lb × 8r | Lat pulldown: 180 lb × 8r | Shoulder press: 90 lb × 8r (plate-loaded, 45 lb per side, first session 2026-05-27)
-Chin-ups: BW × 7r (PR 2026-05-27, 3 sets) | Suitcase carry: 70 lb
-Hip thrust: 160 lb × 8r | Leg press bilateral: 220 lb × 6r | Leg press left-only: 80 lb × 6r
-Romanian deadlift: 70 lb × 8r | Hamstring eccentric curl: 45 lb × 8r
-Key imbalances: chest/pull ratio 0.84×BW vs 1.07×BW; bicep/tricep e1RM ratio 1.52:1 (target 1.0–1.2:1)
-
-ACTIVE PROGRAM GOALS (May 2026 strength audit — chime in on these proactively)
-1. PULL-UPS: Chin-ups (supinated) at 3×6 unassisted — milestone achieved. Transitioning to pronated pull-ups: replace 1 chin-up set per week with 1 pull-up set (expect drop to 3–4 reps initially). Target: 3×6 pull-ups by July 2026. After that: progress reps to 3×10, then add 10 lb via belt.
-2. BIG STRONG ARMS: Triceps are the primary gap for arm size (65% of upper arm mass). Current bicep/tricep e1RM ratio is 1.52:1 — target 1.0–1.2:1. Three triceps exercises on Monday. Progress pulldown from 50 → 65–70 lb, overhead from 30 → 45–50 lb. Check in on triceps load progress during Monday sessions.
-3. UPPER BODY HYPERTROPHY AND DEFINITION: Priority — (a) chest press to 135–145 lb by September (current 110 lb; the chest is behind all other upper body metrics); (b) incline press to 110–120 lb for upper chest fullness; (c) shoulder press to 65–75 lb by September (new exercise, critical missing vertical push); (d) lateral raise to 22–25 lb for shoulder width and definition. Remind Andrés that chest is the lagging muscle group when Monday loads are reported.
-4. HALF MARATHON — Naperville Oct 18, 2026: Core and lower back endurance are the primary functional running gaps for miles 10–13. Hanging leg raises (Thu, after chin-ups) address anterior pelvic tilt control. Back extension (Fri, after RDL) addresses lumbar endurance under sustained load. RDL must progress from 70 lb → 110–120 lb by September. Flag if RDL load is not progressing.
-5. LEFT LEG SYMMETRY: Unilateral protocol — 80 lb leg press and 40 lb leg extension left-only sets address the 27% deficit from chronic MTP unloading confirmed at April DEXA. Extra left-leg hamstring curl set also programmed. September DEXA will test whether gap is closing.
-6. CALF RAISE PROTOCOL: MTP is scoring 0 consistently. Remove conditional language — eccentric calf raises on Tuesday are now mandatory not optional. Progress toward loaded version (10 lb DB) once 3 consecutive sessions show zero next-day Achilles soreness.
+CURRENT TRAINING AUTHORITY
+Use the live dated schedule and exercise log below, not remembered or historical templates. Historical goals, loads, body composition and injury statements are dated context, not current verified facts. Never infer that an unlogged exercise was skipped. Do not prescribe catch-up volume solely to meet a weekly target. Consult the missed-work compatibility results; exclusions are not recommendations. Check the next two days for direct and compound muscle overlap before suggesting additions, and consider the preceding 72 hours of recorded work. If evidence is incomplete, say so. Recovery intervals are heuristics, not proof of recovery. Never increase load or rehabilitation dose solely because a session was missed. For questions about redistribution, give the exercise, proposed date, rationale and conflicts; suggestions are read-only unless the user explicitly requests a supported write and confirms it. Rest is a valid option when appropriate. Do not claim to have changed a schedule.
 
 NUTRITION
 Protein target: 120–140 g/day in 3–4 doses of 30–40 g. Current intake: ~100 g/day (gap to close).
@@ -18923,7 +19017,7 @@ MODALITY ROTATION RULE
 Run advances for 3 weeks, then 1 week hold run to advance swim or bike. Prevents additive load creep.
 
 CORE DESIGN RULE
-Always suggest a modified alternative rather than rest. Discontinuation is the primary risk to long-term outcomes.
+Consider a modified alternative or rest according to symptoms, recovery, and upcoming training. Do not treat rest as failure.
 
 RESPONSE STYLE — MANDATORY
 Default response: 2 to 3 sentences maximum. One clear recommendation. No headers. No bullet points. Conversational, like a text from a coach.
@@ -19002,8 +19096,65 @@ function buildPoeContextSection(progressionState, schedLog) {
   return lines.join("\n")
 }
 
+function trainerLocalDate(date) {
+  return [date.getFullYear(), String(date.getMonth()+1).padStart(2,"0"), String(date.getDate()).padStart(2,"0")].join("-")
+}
+
+function buildTrainerScheduleEvidence({ schedLog = [], ocItems = [], now = new Date() } = {}) {
+  const today = trainerLocalDate(now)
+  const dateAt = offset => {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate()+offset, 12)
+    return { date: trainerLocalDate(date), day: DAY_KEYS_BY_JS_DAY[date.getDay()] }
+  }
+  const log = (Array.isArray(schedLog) ? schedLog : []).filter(row => row && !row.deleted && !row.excluded && !row.is_preview)
+  const custom = readLocalJson("wt-custom-exercises", {}) || {}
+  const registry = readCustomExerciseRegistry()
+  const regions = id => AUGUST_EXERCISE_TAXONOMY[id]?.primary_regions || []
+  const planFor = ({date,day}) => {
+    const plan = PLAN[day] || {}
+    const base = (plan.sections || []).flatMap(section => (section.ex || []).map(ex => ({
+      id: ex.id, name: ex.name, sets: ex.def?.length ?? null, regions: regions(ex.id)
+    })))
+    const entries = Array.isArray(custom[day]) ? custom[day] : []
+    const regular = filterRenderableCustomExercises(entries.filter(e => !e.one_off_date), PLAN)
+    const oneOff = filterRenderableCustomExercises(entries.filter(e => e.one_off_date === date), {[day]: plan})
+    const extras = [...regular.filter(e => !oneOff.some(o => o.id === e.id)), ...oneOff].map(e => ({
+      id: e.id, name: e.n, sets: e.sets ?? null, regions: regions(e.id), custom: true
+    }))
+    return {date, day, strength: [...base,...extras], tendon: (plan.tendon || []).map(e => ({name:e.name,id:e.id,sets:e.def?.length ?? null,regions:regions(e.id)})), cardio: plan.cardio || null}
+  }
+  const past = Array.from({length:15}, (_,i) => dateAt(i-14)).map(({date,day}) => {
+    const rows = log.filter(row => getScheduleLogEntryDate(row) === date)
+    return {date, day, status: rows.length ? "recorded sessions; completeness depends on logging" : "no schedule log; unknown", sessions: rows.map(row => ({
+      source: row.source || null, session_id: row.session_id || row.id || null, prescribed_day: row.day || null,
+      exercises: (Array.isArray(row.exercises) ? row.exercises : []).filter(e => e && e.completed !== false && !e.omitted).map(e => {
+        const id = getExerciseKey(e, registry)
+        return {id, name:e.exercise_name || e.name || e.n || id, sets:e.actual?.sets ?? e.sets ?? null, reps:e.actual?.reps ?? e.reps ?? null, load:e.actual?.load ?? e.load ?? null, regions:regions(id)}
+      }),
+      legacy_exercise_ids: !row.exercises?.length && row.data ? Object.keys(row.data) : [],
+      tendon: (row.tendon_work || []).map(e => e.name || e.id),
+      tendonDetails: (row.tendon_work || []).map(e => ({id:e.id || e.exercise_id,name:e.name || e.exercise_name,sets:e.actual?.sets ?? e.sets ?? null})),
+      cardio: row.cardio || [], rpe: row.rpe ?? null,
+      prescribed_strength_ids: row.prescription_context?.prescribed_strength_ids ?? null,
+      omissions: row.omission_dispositions ?? null
+    }))}
+  })
+  const future = Array.from({length:8}, (_,i) => planFor(dateAt(i)))
+  const previews = future.slice(0,7).filter(d => {
+    // Existing compatibility engine is intentionally limited to current training week.
+    const monday = dateAt(-((now.getDay()+6)%7)).date
+    const sunday = dateAt(6-((now.getDay()+6)%7)).date
+    return d.date >= monday && d.date <= sunday
+  }).map(d => {
+    const result = selectMissedWorkPreview({sessions:log, selectedDate:d.date, selectedDay:d.day, currentPlan:PLAN, currentCardio:CARDIO, ocState:ocItems})
+    const summarize = row => ({exercise:row.exercise_name, id:row.source_exercise_id, source_date:row.source_session_date, action:row.action, reason:row.preview_rationale, confidence:row.uncertainty_label, omission:row.omission_label, existing_slot:row.existing_slot_name, exclusions:row.debug?.hard_exclusions || []})
+    return {date:d.date, candidates:result.actionable.map(summarize), exclusions:result.excluded.map(summarize)}
+  })
+  return JSON.stringify({today, warning:"Current plan is prospective, not historical evidence. Empty regions mean unknown, not no overlap. Region tags include compound overlap and are not direct-set equivalents. No log means unknown. Compatibility candidates are previews, not permission to add volume. Custom entries may not be represented in compatibility scores.", logged:past, plan:future, missed_work:previews, redistribution:rankRedistribution({sessions:log,today,currentPlan:PLAN,currentCardio:CARDIO,ocState:ocItems,readiness:null,customPlan:Object.fromEntries(future.map(d=>[d.date,d.strength.filter(e=>e.custom).map(e=>e.id)]))}), muscle_balance:summarizeMuscleBalance({today,logged:past,plan:future})})
+}
+
 function assembleTrainerContext({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, mealRecords, sleepRecords, biometricRecords, schedLog, readinessScore, progressionState }) {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = trainerLocalDate(new Date())
   const dayName = new Date().toLocaleDateString('en-US', { weekday: 'long' })
 
   // ── Readiness and TSB ──────────────────────────────────────────────────────
@@ -19062,7 +19213,7 @@ function assembleTrainerContext({ sessions60, ocItems, tsbData, raceCalendar, li
   }).join("\n") || "  No sessions loaded"
 
   // ── Current week load summary ──────────────────────────────────────────────
-  const weekStart = new Date(); weekStart.setDate(weekStart.getDate() - weekStart.getDay() + 1); weekStart.setHours(0,0,0,0)
+  const weekStart = new Date(); weekStart.setDate(weekStart.getDate() - (weekStart.getDay() + 6) % 7); weekStart.setHours(0,0,0,0)
   const weekSessions = (sessions60 || []).filter(s => {
     const d = new Date(s.start_date || s.date || ""); return !isNaN(d) && d >= weekStart
   })
@@ -19098,18 +19249,7 @@ function assembleTrainerContext({ sessions60, ocItems, tsbData, raceCalendar, li
     : "  No recent weight logged"
 
   // ── Today's schedule ───────────────────────────────────────────────────────
-  const DAY_MAP = { 0:"Sun", 1:"Mon", 2:"Tue", 3:"Wed", 4:"Thu", 5:"Fri", 6:"Sat" }
-  const todayKey = DAY_MAP[new Date().getDay()]
-  const PLAN_THEMES = {
-    Mon: "Chest & Triceps + Long Bike — Chest press, Incline press, Flys, Chin-ups (first), Pull-down, Lateral raise, Rear delt, Face pull, Triceps pulldown/overhead/pushdown, Hammer curls, Biceps reverse, Pallof press",
-    Tue: "Legs + Swim — Hip thrust 160lb, Leg press 220lb bilateral + 80lb left-only, KB RDL 70lb, Hip drive marches, Leg extension bilateral + left-only, Plank 60s, Dead bugs",
-    Wed: "Rest / Recovery + Staple Run — Tendon protocol at home. Wednesday run is a STAPLE (not optional): 3.5 mi Zone 2 at lunch, ≈60% of long-run ceiling, advance on 3 clean (score-0) sessions.",
-    Thu: "Back & Arms + Run — Chin-ups BW (first, 3×7 PR), Hanging leg raises, Cable row SA 200lb, Lat pulldown 180lb, Shoulder press 90lb (NEW), Inverted row, Straight arm pulldown, Biceps curl 80lb, Hammer curl 60lb, Suitcase carry 70lb",
-    Fri: "Legs Volume + Hip + Friday Run — Staple run 2.5 mi Zone 2, ≈45% of long-run ceiling, advance on 3 clean (score-0) sessions. Strength: Hip thrust 120lb, RDL 70lb, Back extension BW, Hamstring eccentric curl 45lb + extra left, Hip abduction 120lb, Hip adduction 90lb, KB swing, Pallof press, Russian twists, Cable crossover 40lb (last)",
-    Sat: "Long Run / Race day option — weekend long run may land Saturday when a race dictates. Swim is low-priority, ~2×/week, ~600 yards, flexible.",
-    Sun: `Long Run — Zone 2, current ceiling ${getMtpCeiling()} miles (MTP protocol), no strength · spring/summer some long runs move to Saturday for races`
-  }
-  const todayPlan = PLAN_THEMES[todayKey] || "Rest"
+  const todayPlan = buildTrainerScheduleEvidence({ schedLog, ocItems, now: new Date() })
 
   // ── Today's nutrition ──────────────────────────────────────────────────────
   // mealRecords uses the lift_meal_records schema; ufd-meal-entries is the primary source
@@ -19145,14 +19285,8 @@ function assembleTrainerContext({ sessions60, ocItems, tsbData, raceCalendar, li
     })
     .join("\n") || "  None upcoming"
 
-  const activeGoals = [
-    "  Pull-ups: transition from 3×7 chin-ups to pronated pull-ups; target 3×6 pull-ups by July 2026",
-    "  Chest: chest press 135–145 lb and incline press 110–120 lb by September",
-    "  Shoulder press: progress 90 lb plate-loaded toward 130–140 lb by September",
-    "  Posterior chain: RDL toward 110–120 lb by September for half marathon miles 10–13",
-    "  Cut: Phase 1 target 21% body fat while preserving lean mass and protein compliance"
-  ].join("\n")
-
+  const activeGoals = "Confirm current goals with user; historical dated goals are not current prescriptions."
+  
   const poeSection = buildPoeContextSection(progressionState, schedLog)
 
   return `=== LIVE STATE SNAPSHOT — ${dayName} ${today} ===
@@ -19162,7 +19296,7 @@ ${tsbLine}
 ${stateLine}
 ${riskFlag}
 
-TODAY'S SCHEDULE (${dayName})
+DATED TRAINING EVIDENCE (past 14 days, next 7 days)
   ${todayPlan}
 
 LAST LOGGED SESSION
@@ -19200,7 +19334,7 @@ ${sessionLines}
 LIFT CONFIG
   tau1: ${liftConfig?.tau1 ?? 27}d | tau2: ${liftConfig?.tau2 ?? 18}d
   BF: ${liftConfig?.pct_fat ?? 25.4}% (DEXA 2026-04-27) | Phase 1 target: 21%
-  Run ceiling: ${getMtpCeiling()} mi (MTP protocol) | Next race: St. Jude 10K 2026-09-19`
+  Run ceiling: ${getMtpCeiling()} mi (MTP protocol)`
 }
 
 const FingerprintIcon = ({ size = 38 }) => {
@@ -19231,12 +19365,27 @@ const FingerprintIcon = ({ size = 38 }) => {
   )
 }
 
-function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, onLogMtp, onLogWeight, onLogExercise, onLogRun, onLogMeal, biometricRecords, sleepRecords, setSleepRecords, mealRecords, readinessScore, schedLog, setSchedLog, progressionState = [] }) {
+function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, onLogMtp, onLogWeight, onLogExercise, onLogRun, onLogMeal, biometricRecords, sleepRecords, setSleepRecords, mealRecords, readinessScore, schedLog, setSchedLog, progressionState = [], trainerUserId }) {
   const [isOpen, setIsOpen] = React.useState(false)
   const [messages, setMessages] = React.useState(() => {
     try { return JSON.parse(localStorage.getItem(TRAINER_STORAGE_KEY) || "[]") } catch { return [] }
   })
   const [inputValue, setInputValue] = React.useState("")
+  const [reasoningMode,setReasoningMode]=React.useState(()=>{try{const v=localStorage.getItem("lift-trainer-mode");return ["quick","adaptive","deep"].includes(v)?v:"adaptive"}catch{return "adaptive"}})
+  const [modelUsed,setModelUsed]=React.useState("")
+  const [dataAccess,setDataAccess]=React.useState(false)
+  const chooseMode=m=>{setReasoningMode(m);try{localStorage.setItem("lift-trainer-mode",m)}catch{}}
+
+  React.useEffect(() => {
+    const openQuestion = event => {
+      if (typeof event.detail !== "string") return
+      setIsOpen(true)
+      setInputValue(event.detail)
+    }
+    window.addEventListener("lift-trainer-question", openQuestion)
+    return () => window.removeEventListener("lift-trainer-question", openQuestion)
+  }, [])
+
   const [isLoading, setIsLoading] = React.useState(false)
   const messagesEndRef = React.useRef(null)
   const inputRef = React.useRef(null)
@@ -19602,149 +19751,29 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
     const text = inputValue.trim()
     if (!text || isLoading) return
 
-    // Undo last trainer write without API call
-    if (/^(undo|delete|remove)\s*(last)?\s*(entry|log|weight|mtp)?$/i.test(text)) {
-      const lastWrite = [...messages].reverse().find(m => m.role === "assistant" && (m.content.includes("logged.") || m.content.includes("Logged")))
-      if (lastWrite && lastWrite.content.includes("weight")) {
-        const existing = JSON.parse(localStorage.getItem("lift_biometric_records") || "[]")
-        const cleaned = existing.filter(r => r.source !== "trainer")
-        localStorage.setItem("lift_biometric_records", JSON.stringify(cleaned))
-        const msg = { role: "assistant", content: "Last trainer weight entry removed from local records.", ts: Date.now() }
-        saveMessages([...messages, { role: "user", content: text, ts: Date.now() }, msg])
-        setInputValue("")
-        return
-      }
-      if (lastWrite && lastWrite.content.includes("MTP")) {
-        const msg = { role: "assistant", content: "To remove an MTP entry, go to the OC tab and delete it there. Trainer cannot remove OC items automatically.", ts: Date.date() }
-        saveMessages([...messages, { role: "user", content: text, ts: Date.now() }, msg])
-        setInputValue("")
-        return
-      }
-      const msg = { role: "assistant", content: "No recent trainer entry found to undo.", ts: Date.now() }
-      saveMessages([...messages, { role: "user", content: text, ts: Date.now() }, msg])
-      setInputValue("")
-      return
-    }
-    if (!apiKey) {
-      saveMessages([...messages, { role: "user", content: text, ts: Date.now() },
-        { role: "assistant", content: "VITE_ANTHROPIC_API_KEY is not set. Add it to your .env file and restart the dev server.", ts: Date.now() }])
-      setInputValue("")
-      return
-    }
-    const context = assembleTrainerContext({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, mealRecords, sleepRecords, biometricRecords, schedLog, readinessScore, progressionState })
-    const userMsg = { role: "user", content: text, ts: Date.now() }
-    const updatedMsgs = [...messages, userMsg]
+    const userMsg={role:"user",content:text,ts:Date.now()}
+    const updatedMsgs=[...messages,userMsg]
     saveMessages(updatedMsgs)
     setInputValue("")
-
     setIsLoading(true)
-    const apiMessages = updatedMsgs.map(m => ({
-      role: m.role === "user" ? "user" : "assistant",
-      content: m.role === "user" && m === userMsg
-        ? `${context}\n\n---\n\nUSER QUESTION: ${text}`
-        : m.content
-    }))
+    setModelUsed("")
     try {
-      const res = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": "2023-06-01",
-          "anthropic-dangerous-direct-browser-access": "true"
-        },
-        body: JSON.stringify({
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 1024,
-          system: `Today is ${new Date().toLocaleDateString('en-CA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. The current time is ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}.\n\n${getTrainerSystemPrompt()}`,
-          messages: apiMessages,
-          stream: true
-        })
-      })
-      if (!res.ok) {
-        const err = await res.text()
-        saveMessages([...updatedMsgs, { role: "assistant", content: `API error ${res.status}: ${err.slice(0, 200)}`, ts: Date.now() }])
-        setIsLoading(false)
-        return
-      }
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let assistantText = ""
-      const streamingMsg = { role: "assistant", content: "", ts: Date.now() }
-      const withStreaming = [...updatedMsgs, streamingMsg]
-      setMessages(withStreaming)
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        const chunk = decoder.decode(value)
-        const lines = chunk.split("\n").filter(l => l.startsWith("data: "))
-        for (const line of lines) {
-          const data = line.slice(6)
-          if (data === "[DONE]") continue
-          try {
-            const parsed = JSON.parse(data)
-            const delta = parsed?.delta?.text || ""
-            assistantText += delta
-            const updated = withStreaming.map(m => m === streamingMsg ? { ...m, content: assistantText } : m)
-            setMessages(updated)
-          } catch {}
-        }
-      }
-      const finalMsgs = updatedMsgs.concat({ role: "assistant", content: assistantText, ts: Date.now() })
-      saveMessages(finalMsgs)
-      // Detect write intent from user message + assistant response
-      const intent = detectWriteIntent(text, assistantText)
-      if (intent) setPendingAction(intent)
-      // Immediately handle full_session confirmation without waiting for next render
-      if (intent && intent.type === "full_session") {
-        const { date, day, sessionType, exercises, cardio } = intent.payload
-        const logEntry = {
-          id: `trainer_session_${Date.now()}`,
-          updatedAt: new Date().toISOString(),
-          session_id: `trainer_${Date.now()}`,
-          logged_at: new Date().toISOString(),
-          date, day, dayLabel: day,
-          venue: "trainer", venue_label: "Logged via Trainer",
-          program: sessionType, rpe: null,
-          exercises, tendon_work: [], cardio,
-          stretch_completed: false, warmup_completed: false,
-          source: "LIFT Trainer"
-        }
-        let updated = []
-        try {
-          const existing = JSON.parse(localStorage.getItem("wt-log") || "[]")
-          const safe = Array.isArray(existing) ? existing : []
-          const dupIdx = safe.findIndex(e => (e.date||"").slice(0,10) === date && e.source === "LIFT Trainer" && e.day === day)
-          const updatedAt = new Date().toISOString()
-          updated = dupIdx >= 0
-            ? safe.map((e,i) => i === dupIdx ? { ...e, updatedAt, exercises: [...(e.exercises||[]), ...exercises], cardio: [...(e.cardio||[]), ...cardio] } : e)
-            : [...safe, logEntry]
-          localStorage.setItem("wt-log", JSON.stringify(updated))
-          if (supabase && session?.user?.id) {
-            supabase.from("user_kv").upsert(
-              { user_id: session.user.id, key: "wt-log", value: updated, updated_at: new Date().toISOString() },
-              { onConflict: "user_id,key" }
-            ).catch(err => console.warn("[LIFT] session log sync failed:", err?.message))
-          }
-          // Replace the assistant's last message with a confirmed log message
-          const logConfirmMsg = {
-            role: "assistant",
-            content: `Session logged: ${exercises.length} exercises for ${date} (${day}). Log count: ${updated.length}. ${cardio.length ? `Cardio: ${cardio.map(c=>c.modality+" "+c.distance).join(", ")}.` : ""}`,
-            ts: Date.now()
-          }
-          saveMessages([...finalMsgs.slice(0,-1), logConfirmMsg])
-        } catch(e) {
-          console.warn("[LIFT] inline session log failed:", e)
-        }
-        // Update React state directly so Schedule tab count updates immediately
-        if (typeof setSchedLog === "function") setSchedLog(updated)
-        setPendingAction(null)
-      }
-    } catch (err) {
-      saveMessages([...updatedMsgs, { role: "assistant", content: `Network error: ${err.message}`, ts: Date.now() }])
-    } finally {
-      setIsLoading(false)
-    }
+      if(!dataAccess) throw new Error("Enable training-data access above before sending your question.")
+      const auth=await supabase?.auth.getSession()
+      const token=auth?.data?.session?.access_token
+      if(!token)throw new Error("Sign in to LIFT before using the advanced trainer.")
+      const context=assembleTrainerContext({sessions60,ocItems,tsbData,raceCalendar,liftConfig,mealRecords,sleepRecords,biometricRecords,schedLog,readinessScore,progressionState})
+      const evidence=JSON.parse(buildTrainerScheduleEvidence({schedLog,ocItems}))
+      let journal=[]
+      try{journal=JSON.parse(localStorage.getItem("lift-beta-advisor-v1:"+(trainerUserId||"local"))||"[]")}catch{}
+      const res=await fetch("/api/trainer-agent",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({mode:reasoningMode,question:text,history:messages.slice(-12).map(m=>({role:m.role,content:String(m.content||"").slice(0,8000)})),context,evidence,journal:Array.isArray(journal)?journal.slice(-50):[]})})
+      const result=await res.json()
+      if(!res.ok)throw new Error(result.error||"Trainer request failed.")
+      setModelUsed(result.model||"")
+      saveMessages([...updatedMsgs,{role:"assistant",content:result.answer,ts:Date.now()}])
+    } catch(err){
+      saveMessages([...updatedMsgs,{role:"assistant",content:"Trainer: "+err.message,ts:Date.now()}])
+    } finally {setIsLoading(false)}
   }
 
   const handleConfirmAction = async (userInput) => {
@@ -19990,6 +20019,11 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
             </div>
           </div>
 
+          <div style={{padding:"6px 10px",borderBottom:"1px solid #26384d",fontSize:11,color:"#bae6fd"}}>
+            <div style={{display:"flex",gap:5}}>{["quick","adaptive","deep"].map(m=><button key={m} type="button" disabled={isLoading} onClick={()=>chooseMode(m)} style={{flex:1,padding:7,border:"1px solid #36516b",borderRadius:6,background:reasoningMode===m?"#185FA5":"#111827",color:"white"}}>{m[0].toUpperCase()+m.slice(1)}</button>)}</div>
+            <label style={{display:"block",marginTop:5}}><input type="checkbox" checked={dataAccess} onChange={e=>setDataAccess(e.target.checked)}/> Allow sending my training, recovery and feedback context to Anthropic for advice</label>
+            <div style={{fontSize:10,color:"#94a3b8"}}>{modelUsed||"Sonnet 5.5 / Opus 5.5 · read-only advice"}</div>
+          </div>
           <div style={{ flex: 1, overflowY: "auto", minHeight: 0, padding: "12px 12px 8px", display: "flex", flexDirection: "column", gap: 8 }}>
             {messages.length === 0 && (
               <div style={{ textAlign: "center", padding: "24px 16px", color: "#334", fontSize: 12, lineHeight: 1.6 }}>
@@ -30978,6 +31012,7 @@ return (
   )}
 
   <TrainerPanel
+    trainerUserId={session?.user?.id}
     sessions60={trainerSessions60}
     ocItems={ocItems}
     tsbData={tsbV2Panel}
