@@ -8,7 +8,9 @@ const dateOf=s=>String(s.date||s.session_date||s.logged_at||"").slice(0,10)
 const ids=s=>[...(s.exercises||[]).filter(e=>e&&!e.omitted&&e.completed!==false).map(e=>e.exercise_id||e.id),...(s.tendon_work||[]).map(e=>e.id||e.exercise_id)].filter(Boolean)
 const planned=p=>[...(p?.sections||[]).flatMap(s=>(s.ex||[]).map(e=>e.id)),...(p?.tendon||[]).map(e=>e.id)]
 const regions=id=>AUGUST_EXERCISE_TAXONOMY[id]?.primary_regions||[]
-const shared=(a,b)=>regions(a).some(r=>regions(b).includes(r))
+// Joint labels remain in the injury gate, not muscle-specific scheduling overlap.
+const jointLabels=new Set(["elbow","knee","knees","foot","ankle","left_foot","left_knee","patellar_tendon"])
+const shared=(a,b)=>regions(a).some(r=>!jointLabels.has(r)&&regions(b).includes(r))
 const major=id=>["compound","heavy_compound"].includes(AUGUST_EXERCISE_TAXONOMY[id]?.compound_class)||["high","medium"].includes(AUGUST_EXERCISE_TAXONOMY[id]?.burden)
 export function rankRedistribution({sessions=[],today,currentPlan={},currentCardio={},ocState=[],readiness=null,customPlan={}}={}){
  const t=num(today)
