@@ -64,6 +64,7 @@ import {
 import { selectMissedWorkPreview } from './lib/missedWorkPreview.js'
 import { AUGUST_EXERCISE_TAXONOMY } from "./lib/missedWorkCompatibility.js"
 import { summarizeMuscleBalance } from "./lib/muscleBalance.js"
+import { rankRedistribution } from "./lib/redistribution.js"
 import { openPrimarySectionForSelectedDay } from './lib/schedulePresentation.js'
 import TrainingFocusBriefing from './components/TrainingFocusBriefing.jsx'
 import { proposeAdaptiveStrengthSession } from './lib/adaptiveStrengthSession.js'
@@ -6675,7 +6676,7 @@ function SubstituteDrawer({ flag, onSelectSubstitute, onClose }) {
   )
 }
 
-function MissedWorkSuggestionsPreview({ preview, date, day, muscleBalance }) {
+function MissedWorkSuggestionsPreview({ preview, date, day, muscleBalance, redistribution = [] }) {
   const [debugOpen, setDebugOpen] = useState(false)
   const [decisions, setDecisions] = useState({})
   const rows = preview?.actionable || []
@@ -6694,6 +6695,7 @@ function MissedWorkSuggestionsPreview({ preview, date, day, muscleBalance }) {
       </div>
       <button type="button" style={buttonStyle} onClick={() => ask("Review my plan for " + date + " (" + day + "). Compare recorded exercises, missed-work evidence and upcoming muscle overlap. What should I prioritize, defer or drop? Do not log or change anything.")}>Ask AI to review this day</button>
       <details style={{marginTop:10}}><summary style={{fontSize:12,color:"#bae6fd",cursor:"pointer"}}>Muscle balance · rolling 7 days</summary><div style={{fontSize:10,color:"#94a3b8",margin:"6px 0"}}>Recorded sets / next 7 days of full plan. Overlap and light work are separate. Not remaining weekly targets.</div><div style={{overflowX:"auto"}}><table style={{width:"100%",fontSize:11,color:"#e2e8f0",textAlign:"left",borderCollapse:"collapse"}}><thead><tr><th>Muscle</th><th>Direct</th><th>Overlap</th><th>Light</th><th>Next exposure</th></tr></thead><tbody>{(muscleBalance?.groups || []).map(g=><tr key={g.name}><td style={{padding:"5px 3px"}}>{g.name}</td><td>{g.loggedDirect}/{g.plannedDirect}</td><td>{g.loggedOverlap}/{g.plannedOverlap}</td><td>{g.loggedRehab}/{g.plannedRehab}</td><td>{g.nextExposure || "—"}</td></tr>)}</tbody></table></div><p style={{fontSize:10,color:"#94a3b8"}}>{muscleBalance?.recordedDates?.length || 0}/7 days with schedule records. {muscleBalance?.unknown?.length || 0} unmapped or uncertain entries. Zero means no counted sets, not proof of no training.</p></details>
+      <details style={{marginTop:10}}><summary style={{fontSize:12,color:"#bae6fd",cursor:"pointer"}}>Compare receiving days · {redistribution.length} candidates</summary>{!redistribution.length && <p style={{fontSize:11,color:"#94a3b8"}}>No eligible historical omissions found.</p>}{redistribution.map(c=><div key={c.candidate_id} style={{marginTop:8,padding:8,border:"1px solid #26384d",borderRadius:6}}><div style={{fontSize:12,color:"#e2e8f0"}}>{c.id} · missed {c.source_date}</div><div style={{fontSize:12,color:"#bae6fd"}}>{c.recovered?"Matching work recorded; verify recovery of missed volume":c.best?c.best.receiving_date+" · "+c.best.action.replaceAll("_"," "):"Drop or defer; no eligible placement"}</div>{c.options.map(o=><div key={o.receiving_date} style={{fontSize:10,color:"#94a3b8",marginTop:4}}>{o.receiving_date}: {o.action.replaceAll("_"," ")}. {[...o.hard_exclusions,...o.notes].join("; ") || o.rationale}</div>)}</div>)}<p style={{fontSize:10,color:"#94a3b8"}}>Independent alternatives, not an instruction to add all candidates. Calendar-day spacing is not recovery clearance.</p></details>
       {!rows.length && <p style={{fontSize:12,color:"#94a3b8"}}>No eligible missed-work suggestions in the available evidence. This does not establish that all training was completed.</p>}
       {rows.map((row,index) => {
         const key = keyFor(row,index), decision = decisions[key]
@@ -10242,7 +10244,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           <div role="status" style={{ color: gymDraftWarning ? "#f87171" : "#94a3b8", fontSize: 11, marginBottom: 9 }}>
             {gymDraftWarning || (gymDraftReady ? "Workout inputs autosave on this device as you type, including when your phone sleeps. Not synced to other devices until logged." : "Waiting to restore your saved workout draft…")}
           </div>
-          <MissedWorkSuggestionsPreview key={sessionDate + activeDay} preview={missedWorkPreview} date={sessionDate} day={activeDay} muscleBalance={JSON.parse(buildTrainerScheduleEvidence({schedLog,ocItems,now:new Date(sessionDate+"T12:00:00")})).muscle_balance} />
+          <MissedWorkSuggestionsPreview key={sessionDate + activeDay} preview={missedWorkPreview} date={sessionDate} day={activeDay} muscleBalance={JSON.parse(buildTrainerScheduleEvidence({schedLog,ocItems,now:new Date(sessionDate+"T12:00:00")})).muscle_balance} redistribution={rankRedistribution({sessions:schedLog||[],today:sessionDate,currentPlan:PLAN,currentCardio:CARDIO,ocState:ocItems,readiness:progressionReadiness,customPlan:Object.fromEntries(Array.from({length:7},(_,i)=>{const d=new Date(sessionDate+"T12:00:00");d.setDate(d.getDate()+i);const date=trainerLocalDate(d),day=DAY_KEYS_BY_JS_DAY[d.getDay()];return [date,(customExercises[day]||[]).filter(e=>!e.one_off_date||e.one_off_date===date).map(e=>e.id)]}))})} />
 
           {/* Stretch */}
           {prog.stretch?.length > 0 && checklistSection(activeDay, "stretch", prog.stretch, "#7F77DD", "Stretch", "~5 min")}
@@ -19023,7 +19025,7 @@ function buildTrainerScheduleEvidence({ schedLog = [], ocItems = [], now = new D
     const summarize = row => ({exercise:row.exercise_name, id:row.source_exercise_id, source_date:row.source_session_date, action:row.action, reason:row.preview_rationale, confidence:row.uncertainty_label, omission:row.omission_label, existing_slot:row.existing_slot_name, exclusions:row.debug?.hard_exclusions || []})
     return {date:d.date, candidates:result.actionable.map(summarize), exclusions:result.excluded.map(summarize)}
   })
-  return JSON.stringify({today, warning:"Current plan is prospective, not historical evidence. Empty regions mean unknown, not no overlap. Region tags include compound overlap and are not direct-set equivalents. No log means unknown. Compatibility candidates are previews, not permission to add volume. Custom entries may not be represented in compatibility scores.", logged:past, plan:future, missed_work:previews, muscle_balance:summarizeMuscleBalance({today,logged:past,plan:future})})
+  return JSON.stringify({today, warning:"Current plan is prospective, not historical evidence. Empty regions mean unknown, not no overlap. Region tags include compound overlap and are not direct-set equivalents. No log means unknown. Compatibility candidates are previews, not permission to add volume. Custom entries may not be represented in compatibility scores.", logged:past, plan:future, missed_work:previews, redistribution:rankRedistribution({sessions:log,today,currentPlan:PLAN,currentCardio:CARDIO,ocState:ocItems,readiness:null,customPlan:Object.fromEntries(future.map(d=>[d.date,d.strength.filter(e=>e.custom).map(e=>e.id)]))}), muscle_balance:summarizeMuscleBalance({today,logged:past,plan:future})})
 }
 
 function assembleTrainerContext({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, mealRecords, sleepRecords, biometricRecords, schedLog, readinessScore, progressionState }) {
