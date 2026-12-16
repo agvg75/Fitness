@@ -15,14 +15,15 @@ export default async function handler(req,res){
  const url=process.env.SUPABASE_URL||process.env.VITE_SUPABASE_URL
  const anon=process.env.SUPABASE_ANON_KEY||process.env.VITE_SUPABASE_ANON_KEY
  const allowed=process.env.LIFT_TRAINER_USER_ID
- if(!key||!url||!anon||!allowed)return res.status(503).json({error:"Advanced trainer requires server-side API credentials and an authorized LIFT account configured in Vercel."})
+ const allowedEmail=process.env.LIFT_TRAINER_EMAIL?.trim().toLowerCase()
+ if(!key||!url||!anon||(!allowed&&!allowedEmail))return res.status(503).json({error:"Advanced trainer requires server-side API credentials and an authorized LIFT account configured in Vercel."})
  const token=req.headers.authorization
  if(typeof token!=="string"||!/^Bearer [^ ]+$/.test(token))return res.status(401).json({error:"Sign in first."})
  try{
   const auth=await fetch(url.replace(/\/$/,"")+"/auth/v1/user",{headers:{Authorization:token,apikey:anon},signal:AbortSignal.timeout(10000)})
   if(!auth.ok)return res.status(401).json({error:"Session not verified."})
   const user=await auth.json()
-  if(user.id!==allowed)return res.status(403).json({error:"Account not authorized for the advanced trainer."})
+  if(!(allowed ? user.id===allowed : Boolean(user.email_confirmed_at)&&user.email?.toLowerCase()===allowedEmail))return res.status(403).json({error:"Account not authorized for the advanced trainer."})
   const body=typeof req.body==="string"?JSON.parse(req.body):req.body
   if(!body||!Object.hasOwn(modes,body.mode)||typeof body.question!=="string"||!body.question.trim()||body.question.length>4000||JSON.stringify(body).length>350000)return res.status(400).json({error:"Invalid or oversized trainer request."})
   const cfg=modes[body.mode], evidence=body.evidence||{}
