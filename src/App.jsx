@@ -19295,12 +19295,17 @@ const FingerprintIcon = ({ size = 38 }) => {
   )
 }
 
-function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, onLogMtp, onLogWeight, onLogExercise, onLogRun, onLogMeal, biometricRecords, sleepRecords, setSleepRecords, mealRecords, readinessScore, schedLog, setSchedLog, progressionState = [] }) {
+function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, onLogMtp, onLogWeight, onLogExercise, onLogRun, onLogMeal, biometricRecords, sleepRecords, setSleepRecords, mealRecords, readinessScore, schedLog, setSchedLog, progressionState = [], trainerUserId }) {
   const [isOpen, setIsOpen] = React.useState(false)
   const [messages, setMessages] = React.useState(() => {
     try { return JSON.parse(localStorage.getItem(TRAINER_STORAGE_KEY) || "[]") } catch { return [] }
   })
   const [inputValue, setInputValue] = React.useState("")
+  const [reasoningMode,setReasoningMode]=React.useState(()=>{try{const v=localStorage.getItem("lift-trainer-mode");return ["quick","adaptive","deep"].includes(v)?v:"adaptive"}catch{return "adaptive"}})
+  const [modelUsed,setModelUsed]=React.useState("")
+  const [dataAccess,setDataAccess]=React.useState(false)
+  const chooseMode=m=>{setReasoningMode(m);try{localStorage.setItem("lift-trainer-mode",m)}catch{}}
+
   React.useEffect(() => {
     const openQuestion = event => {
       if (typeof event.detail !== "string") return
@@ -19676,149 +19681,29 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
     const text = inputValue.trim()
     if (!text || isLoading) return
 
-    // Undo last trainer write without API call
-    if (/^(undo|delete|remove)\s*(last)?\s*(entry|log|weight|mtp)?$/i.test(text)) {
-      const lastWrite = [...messages].reverse().find(m => m.role === "assistant" && (m.content.includes("logged.") || m.content.includes("Logged")))
-      if (lastWrite && lastWrite.content.includes("weight")) {
-        const existing = JSON.parse(localStorage.getItem("lift_biometric_records") || "[]")
-        const cleaned = existing.filter(r => r.source !== "trainer")
-        localStorage.setItem("lift_biometric_records", JSON.stringify(cleaned))
-        const msg = { role: "assistant", content: "Last trainer weight entry removed from local records.", ts: Date.now() }
-        saveMessages([...messages, { role: "user", content: text, ts: Date.now() }, msg])
-        setInputValue("")
-        return
-      }
-      if (lastWrite && lastWrite.content.includes("MTP")) {
-        const msg = { role: "assistant", content: "To remove an MTP entry, go to the OC tab and delete it there. Trainer cannot remove OC items automatically.", ts: Date.date() }
-        saveMessages([...messages, { role: "user", content: text, ts: Date.now() }, msg])
-        setInputValue("")
-        return
-      }
-      const msg = { role: "assistant", content: "No recent trainer entry found to undo.", ts: Date.now() }
-      saveMessages([...messages, { role: "user", content: text, ts: Date.now() }, msg])
-      setInputValue("")
-      return
-    }
-    if (!apiKey) {
-      saveMessages([...messages, { role: "user", content: text, ts: Date.now() },
-        { role: "assistant", content: "VITE_ANTHROPIC_API_KEY is not set. Add it to your .env file and restart the dev server.", ts: Date.now() }])
-      setInputValue("")
-      return
-    }
-    const context = assembleTrainerContext({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, mealRecords, sleepRecords, biometricRecords, schedLog, readinessScore, progressionState })
-    const userMsg = { role: "user", content: text, ts: Date.now() }
-    const updatedMsgs = [...messages, userMsg]
+    const userMsg={role:"user",content:text,ts:Date.now()}
+    const updatedMsgs=[...messages,userMsg]
     saveMessages(updatedMsgs)
     setInputValue("")
-
     setIsLoading(true)
-    const apiMessages = updatedMsgs.map(m => ({
-      role: m.role === "user" ? "user" : "assistant",
-      content: m.role === "user" && m === userMsg
-        ? `${context}\n\n---\n\nUSER QUESTION: ${text}`
-        : m.content
-    }))
+    setModelUsed("")
     try {
-      const res = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": apiKey,
-          "anthropic-version": "2023-06-01",
-          "anthropic-dangerous-direct-browser-access": "true"
-        },
-        body: JSON.stringify({
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 1024,
-          system: `Today is ${new Date().toLocaleDateString('en-CA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. The current time is ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}.\n\n${getTrainerSystemPrompt()}`,
-          messages: apiMessages,
-          stream: true
-        })
-      })
-      if (!res.ok) {
-        const err = await res.text()
-        saveMessages([...updatedMsgs, { role: "assistant", content: `API error ${res.status}: ${err.slice(0, 200)}`, ts: Date.now() }])
-        setIsLoading(false)
-        return
-      }
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let assistantText = ""
-      const streamingMsg = { role: "assistant", content: "", ts: Date.now() }
-      const withStreaming = [...updatedMsgs, streamingMsg]
-      setMessages(withStreaming)
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        const chunk = decoder.decode(value)
-        const lines = chunk.split("\n").filter(l => l.startsWith("data: "))
-        for (const line of lines) {
-          const data = line.slice(6)
-          if (data === "[DONE]") continue
-          try {
-            const parsed = JSON.parse(data)
-            const delta = parsed?.delta?.text || ""
-            assistantText += delta
-            const updated = withStreaming.map(m => m === streamingMsg ? { ...m, content: assistantText } : m)
-            setMessages(updated)
-          } catch {}
-        }
-      }
-      const finalMsgs = updatedMsgs.concat({ role: "assistant", content: assistantText, ts: Date.now() })
-      saveMessages(finalMsgs)
-      // Detect write intent from user message + assistant response
-      const intent = detectWriteIntent(text, assistantText)
-      if (intent) setPendingAction(intent)
-      // Immediately handle full_session confirmation without waiting for next render
-      if (intent && intent.type === "full_session") {
-        const { date, day, sessionType, exercises, cardio } = intent.payload
-        const logEntry = {
-          id: `trainer_session_${Date.now()}`,
-          updatedAt: new Date().toISOString(),
-          session_id: `trainer_${Date.now()}`,
-          logged_at: new Date().toISOString(),
-          date, day, dayLabel: day,
-          venue: "trainer", venue_label: "Logged via Trainer",
-          program: sessionType, rpe: null,
-          exercises, tendon_work: [], cardio,
-          stretch_completed: false, warmup_completed: false,
-          source: "LIFT Trainer"
-        }
-        let updated = []
-        try {
-          const existing = JSON.parse(localStorage.getItem("wt-log") || "[]")
-          const safe = Array.isArray(existing) ? existing : []
-          const dupIdx = safe.findIndex(e => (e.date||"").slice(0,10) === date && e.source === "LIFT Trainer" && e.day === day)
-          const updatedAt = new Date().toISOString()
-          updated = dupIdx >= 0
-            ? safe.map((e,i) => i === dupIdx ? { ...e, updatedAt, exercises: [...(e.exercises||[]), ...exercises], cardio: [...(e.cardio||[]), ...cardio] } : e)
-            : [...safe, logEntry]
-          localStorage.setItem("wt-log", JSON.stringify(updated))
-          if (supabase && session?.user?.id) {
-            supabase.from("user_kv").upsert(
-              { user_id: session.user.id, key: "wt-log", value: updated, updated_at: new Date().toISOString() },
-              { onConflict: "user_id,key" }
-            ).catch(err => console.warn("[LIFT] session log sync failed:", err?.message))
-          }
-          // Replace the assistant's last message with a confirmed log message
-          const logConfirmMsg = {
-            role: "assistant",
-            content: `Session logged: ${exercises.length} exercises for ${date} (${day}). Log count: ${updated.length}. ${cardio.length ? `Cardio: ${cardio.map(c=>c.modality+" "+c.distance).join(", ")}.` : ""}`,
-            ts: Date.now()
-          }
-          saveMessages([...finalMsgs.slice(0,-1), logConfirmMsg])
-        } catch(e) {
-          console.warn("[LIFT] inline session log failed:", e)
-        }
-        // Update React state directly so Schedule tab count updates immediately
-        if (typeof setSchedLog === "function") setSchedLog(updated)
-        setPendingAction(null)
-      }
-    } catch (err) {
-      saveMessages([...updatedMsgs, { role: "assistant", content: `Network error: ${err.message}`, ts: Date.now() }])
-    } finally {
-      setIsLoading(false)
-    }
+      if(!dataAccess) throw new Error("Enable training-data access above before sending your question.")
+      const auth=await supabase?.auth.getSession()
+      const token=auth?.data?.session?.access_token
+      if(!token)throw new Error("Sign in to LIFT before using the advanced trainer.")
+      const context=assembleTrainerContext({sessions60,ocItems,tsbData,raceCalendar,liftConfig,mealRecords,sleepRecords,biometricRecords,schedLog,readinessScore,progressionState})
+      const evidence=JSON.parse(buildTrainerScheduleEvidence({schedLog,ocItems}))
+      let journal=[]
+      try{journal=JSON.parse(localStorage.getItem("lift-beta-advisor-v1:"+(trainerUserId||"local"))||"[]")}catch{}
+      const res=await fetch("/api/trainer-agent",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({mode:reasoningMode,question:text,history:messages.slice(-12).map(m=>({role:m.role,content:String(m.content||"").slice(0,8000)})),context,evidence,journal:Array.isArray(journal)?journal.slice(-50):[]})})
+      const result=await res.json()
+      if(!res.ok)throw new Error(result.error||"Trainer request failed.")
+      setModelUsed(result.model||"")
+      saveMessages([...updatedMsgs,{role:"assistant",content:result.answer,ts:Date.now()}])
+    } catch(err){
+      saveMessages([...updatedMsgs,{role:"assistant",content:"Trainer: "+err.message,ts:Date.now()}])
+    } finally {setIsLoading(false)}
   }
 
   const handleConfirmAction = async (userInput) => {
@@ -20064,6 +19949,11 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
             </div>
           </div>
 
+          <div style={{padding:"6px 10px",borderBottom:"1px solid #26384d",fontSize:11,color:"#bae6fd"}}>
+            <div style={{display:"flex",gap:5}}>{["quick","adaptive","deep"].map(m=><button key={m} type="button" disabled={isLoading} onClick={()=>chooseMode(m)} style={{flex:1,padding:7,border:"1px solid #36516b",borderRadius:6,background:reasoningMode===m?"#185FA5":"#111827",color:"white"}}>{m[0].toUpperCase()+m.slice(1)}</button>)}</div>
+            <label style={{display:"block",marginTop:5}}><input type="checkbox" checked={dataAccess} onChange={e=>setDataAccess(e.target.checked)}/> Allow sending my training, recovery and feedback context to Anthropic for advice</label>
+            <div style={{fontSize:10,color:"#94a3b8"}}>{modelUsed||"Sonnet 5.5 / Opus 5.5 · read-only advice"}</div>
+          </div>
           <div style={{ flex: 1, overflowY: "auto", minHeight: 0, padding: "12px 12px 8px", display: "flex", flexDirection: "column", gap: 8 }}>
             {messages.length === 0 && (
               <div style={{ textAlign: "center", padding: "24px 16px", color: "#334", fontSize: 12, lineHeight: 1.6 }}>
@@ -31052,6 +30942,7 @@ return (
   )}
 
   <TrainerPanel
+    trainerUserId={session?.user?.id}
     sessions60={trainerSessions60}
     ocItems={ocItems}
     tsbData={tsbV2Panel}
