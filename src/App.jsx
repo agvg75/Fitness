@@ -7944,11 +7944,11 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   }, [activeDay, fields, variants])
 
   // ── Checked items ──────────────────────────────────────────────────────
-  const checkKey = (day, section, idx) => section === "cardio" && (!CARDIO[day] || CARDIO[day].noCardio) ? `${sessionDate}_${day}_${section}_${idx}` : `${day}_${section}_${idx}`
+  const checkKey = (day, section, idx) => section === "exercise" || section === "skip" ? `${sessionDate}_${day}_${section}_${idx}` : section === "cardio" && (!CARDIO[day] || CARDIO[day].noCardio) ? `${sessionDate}_${day}_${section}_${idx}` : `${day}_${section}_${idx}`
   const getDefaultCheckedState = (section, day) => {
     if (section === "warmup" || section === "stretch" || section === "core") return false
     if (section === "tendon") return false
-    if (section === "exercise") return true
+    if (section === "exercise") return false
     if (section === "cardio") return !!CARDIO[day] && !CARDIO[day].noCardio
     return false
   }
@@ -7965,7 +7965,8 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     const key = checkKey(day, section, idx)
     const next = {
       ...checkedItems,
-      [key]: !isChecked(day, section, idx)
+      [key]: !isChecked(day, section, idx),
+      ...(section === "exercise" ? {[checkKey(day,"skip",idx)]: false} : {})
     }
     persistCheckedItems(next)
   }
@@ -8518,6 +8519,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
       }
     })
 
+    if (checkedIds == null) checkedIds = new Set([...exercises,...customExs].filter(ex => isChecked(day,"exercise",ex.exercise_id) && (prog.exercises.find(p=>p.id===ex.exercise_id)?.venue || "YMCA").toLowerCase() === venue).map(ex=>ex.exercise_id))
     const filteredExercises = checkedIds != null ? exercises.filter(ex => checkedIds.has(ex.exercise_id)) : exercises
     const filteredCustomExs = checkedIds != null ? customExs.filter(ex => checkedIds.has(ex.exercise_id)) : customExs
     const uncalibrated = filteredExercises.find(ex => SWIPE_VARIANTS[ex.exercise_id]?.some(([key]) => key === ex.variant) && !isSwipeLoad(ex.actual?.load, ex.variant))
@@ -8546,7 +8548,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     const omissionDispositions = sanitizeOmissionDispositions(
       prescriptionContext,
       includedExerciseIds,
-      { ...structuredSubstitutions, ...pendingOmissionDispositions }
+      { ...Object.fromEntries((prog.exercises || []).filter(ex => !isChecked(day,"exercise",ex.id) && checkedItems[checkKey(day,"skip",ex.id)]).map(ex => [ex.id,{reason:checkedItems[checkKey(day,"skip",ex.id)]}])), ...structuredSubstitutions }
     )
     const completedTendonWork = getTendonEntries(day)
       .filter((_, idx) => isChecked(day, "tendon", idx))
@@ -9113,7 +9115,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     const f = isCustom ? ex : getF(day, ex.id)
     const chg = isCustom ? false : isChanged(day, ex.id)
     const includedInLog = isChecked(day, "exercise", ex.id)
-    const quickChecked = checkedExIds.has(ex.id)
+    const quickChecked = includedInLog
     const quickExpanded = !!expandedCards[ex.id]
     const missedPriority = !isCustom ? missedWorkPreview?.priority_markers?.[ex.id] : null
     const collapsed = quickLog ? !quickExpanded : (expandedCards[cardKey] == null ? isMobileLayout : !expandedCards[cardKey])
@@ -9259,11 +9261,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
             <input
               type="checkbox"
               checked={quickChecked}
-              onChange={() => setCheckedExIds(prev => {
-                const next = new Set(prev)
-                next.has(ex.id) ? next.delete(ex.id) : next.add(ex.id)
-                return next
-              })}
+              onChange={() => toggleCheck(day, "exercise", ex.id)}
               style={{ width: 15, height: 15, cursor: "pointer", flexShrink: 0, accentColor: "#4a9ee8" }}
             />
             <span
@@ -9352,6 +9350,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
             </div>
           </div>
         )}
+        {!isCustom && !includedInLog && <div style={{padding:"5px 12px"}}><select aria-label={`Skip reason for ${ex.n}`} value={checkedItems[checkKey(day,"skip",ex.id)] || ""} onChange={e=>persistCheckedItems({...checkedItems,[checkKey(day,"skip",ex.id)]:e.target.value || false})} style={{background:"#161616",color:"#bbb",border:"1px solid #333",borderRadius:5,padding:"5px",fontSize:12}}><option value="">Pending · skip reason</option><option value="unknown">Skipped · unknown</option><option value="time">Ran out of time</option><option value="intentional">Intentional skip</option><option value="oc_blocked">Injury / OC blocked</option><option value="contraindicated">Contraindicated</option></select></div>}
         {(quickLog || !collapsed || gymFocus) && swipePanel && <div data-gym-swipe={gymFocus && !quickLog && collapsed ? "focused-only" : "always"}>{swipePanel}</div>}
         {!collapsed && expandedEditor}
       </div>
@@ -9733,6 +9732,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
               style={{ padding: "4px 10px", border: "0.5px solid #252525", borderRadius: 5, fontSize: 11, color: "#666", background: "transparent", cursor: "pointer", fontFamily: "inherit" }}>Today</button>
           )}
         </div>
+        <details style={{marginBottom:8}} hidden={!!pendingVenue}><summary style={{color:"#7F77DD",fontSize:11}}>Sleep records</summary>
         <div style={{ marginTop: 12, padding: "10px 14px", background: "#0a0a12", border: "0.5px solid #1e1e2e", borderRadius: 8 }}>
           <div style={{ fontSize: 10, fontWeight: 700, color: "#7F77DD", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>
             Log Sleep
@@ -9815,6 +9815,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           )
         })()}
 
+        </details>
         {justUndone && (
           <div style={{ padding: "10px 14px", background: "rgba(153,60,29,0.15)", border: "0.5px solid #993C1D", borderRadius: 8, marginBottom: 8 }}>
             <div style={{ fontSize: 13, fontWeight: 600, color: "#ef4444" }}>Session removed</div>
@@ -9867,25 +9868,13 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
               ...(prog.exercises || []).map(ex => ({ id: ex.id, name: ex.n, venue: ex.venue || null })),
               ...getRenderableCustomExercises(day).map(e => ({ id: e.id, name: e.n, venue: null }))
             ]
-            const selectedExerciseCount = Object.keys(pendingChecked).filter(id => pendingChecked[id]).length
-            const skippedExerciseCount = Math.max(0, allExs.length - selectedExerciseCount)
-            const prescribedExercises = prog.exercises || []
-            const omittedPrescribedExercises = prescribedExercises.filter(ex => pendingChecked[ex.id] === false)
-            const includedSubstituteOptions = allExs.filter(ex => pendingChecked[ex.id] !== false)
+            const eligible = allExs.filter(ex => (ex.venue || "YMCA").toLowerCase() === venue)
+            const selectedExerciseCount = eligible.filter(ex=>isChecked(day,"exercise",ex.id)).length
+            const skippedExerciseCount = eligible.filter(ex=>!isChecked(day,"exercise",ex.id)&&checkedItems[checkKey(day,"skip",ex.id)]).length
+            const pendingCount = eligible.length-selectedExerciseCount-skippedExerciseCount
             const selectedWarmupCount = (prog.warmup || []).filter((_, idx) => isChecked(day, "warmup", idx)).length
             const selectedTendonCount = getTendonEntries(day).filter((_, idx) => isChecked(day, "tendon", idx)).length
             const selectedCardioCount = getCardioEntries(day).filter((_, idx) => isChecked(day, "cardio", idx)).length
-            const hasVenueTags = allExs.some(ex => ex.venue != null)
-            const ymcaExs = allExs.filter(ex => ex.venue === "YMCA" || ex.venue == null && !hasVenueTags)
-            const knrExs  = allExs.filter(ex => ex.venue === "KNR")
-            const untagged = allExs.filter(ex => ex.venue == null && hasVenueTags)
-            const grouped = hasVenueTags
-              ? [
-                  ...(ymcaExs.length ? [{ groupLabel: "YMCA (5:30–7:00)", color: "#d97706", items: ymcaExs }] : []),
-                  ...(knrExs.length  ? [{ groupLabel: "KNR (9:35–10:45)",  color: "#3b82f6", items: knrExs  }] : []),
-                  ...(untagged.length ? [{ groupLabel: "Other", color: "#666", items: untagged }] : []),
-                ]
-              : [{ groupLabel: null, items: allExs }]
             return (
               <div key={venue} style={{ marginBottom: 10, padding: "14px", border: `0.5px solid ${venue === "knr" ? "#3b82f6" : "#d97706"}`, borderRadius: 8, background: "#0a0a0a" }}>
                 <div style={{ fontSize: 13, fontWeight: 700, color: "#ced2f0", marginBottom: 10 }}>
@@ -9894,77 +9883,9 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                 <div style={{ marginBottom: 10, padding: "8px 10px", background: "#0d0e1c", border: "1px solid #1a1b2e", borderRadius: 6, fontSize: 11, color: "#9ca3af", lineHeight: 1.5 }}>
                   Checked items will be included in the log.
                   <div style={{ marginTop: 4, color: "#ced2f0" }}>
-                    Strength {selectedExerciseCount} included{skippedExerciseCount ? ` · ${skippedExerciseCount} skipped` : ""} · Warm-up {selectedWarmupCount} · Tendon {selectedTendonCount} · Cardio {selectedCardioCount}
+                    Strength {selectedExerciseCount} completed · {skippedExerciseCount} skipped · {pendingCount} pending · Warm-up {selectedWarmupCount} · Tendon {selectedTendonCount} · Cardio {selectedCardioCount}
                   </div>
                 </div>
-                {omittedPrescribedExercises.length > 0 && (
-                  <div style={{ marginBottom: 12, padding: "10px", background: "#11110d", border: "1px solid #34301d", borderRadius: 7 }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: "#d6c98a", marginBottom: 3 }}>
-                      {omittedPrescribedExercises.length} prescribed {omittedPrescribedExercises.length === 1 ? "exercise was" : "exercises were"} not included
-                    </div>
-                    <div style={{ fontSize: 10, color: "#777", marginBottom: 8 }}>Optional: record why. Unknown is fine.</div>
-                    {omittedPrescribedExercises.map(ex => {
-                      const disposition = pendingOmissionDispositions[ex.id] || { reason: "unknown" }
-                      return (
-                        <div key={ex.id} style={{ display: "grid", gridTemplateColumns: "minmax(110px, 1fr) minmax(135px, 1fr)", gap: 7, alignItems: "center", marginTop: 6 }}>
-                          <div style={{ fontSize: 11, color: "#bbb" }}>{ex.n}</div>
-                          <div>
-                            <select
-                              aria-label={`Reason ${ex.n} was not included`}
-                              value={disposition.reason || "unknown"}
-                              onChange={event => setPendingOmissionDispositions(prev => ({
-                                ...prev,
-                                [ex.id]: { reason: event.target.value, substitute_exercise_id: null, oc_item_id: null },
-                              }))}
-                              style={{ width: "100%", background: "#161616", color: "#bbb", border: "1px solid #333", borderRadius: 5, padding: "5px 6px", fontSize: 11 }}
-                            >
-                              <option value="unknown">Unknown</option>
-                              <option value="time">Ran out of time</option>
-                              <option value="intentional">Intentional skip</option>
-                              <option value="substituted">Substituted</option>
-                              <option value="oc_blocked">OC / injury blocked</option>
-                              <option value="contraindicated">Contraindicated</option>
-                            </select>
-                            {disposition.reason === "substituted" && includedSubstituteOptions.length > 0 && (
-                              <select
-                                aria-label={`Substitute for ${ex.n}`}
-                                value={disposition.substitute_exercise_id || ""}
-                                onChange={event => setPendingOmissionDispositions(prev => ({
-                                  ...prev,
-                                  [ex.id]: { ...disposition, substitute_exercise_id: event.target.value || null },
-                                }))}
-                                style={{ width: "100%", marginTop: 4, background: "#161616", color: "#bbb", border: "1px solid #333", borderRadius: 5, padding: "5px 6px", fontSize: 11 }}
-                              >
-                                <option value="">Substitute not linked</option>
-                                {includedSubstituteOptions.map(option => <option key={option.id} value={option.id}>{option.n}</option>)}
-                              </select>
-                            )}
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-                {grouped.map(group => (
-                  <div key={group.groupLabel || "all"}>
-                    {group.groupLabel && (
-                      <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: "0.07em", textTransform: "uppercase", color: group.color, marginTop: 8, marginBottom: 4 }}>
-                        {group.groupLabel}
-                      </div>
-                    )}
-                    {group.items.map(ex => (
-                      <label key={ex.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", cursor: "pointer", fontSize: 13, color: "#ccc" }}>
-                        <input
-                          type="checkbox"
-                          checked={pendingChecked[ex.id] ?? true}
-                          onChange={e => setPendingChecked(prev => ({ ...prev, [ex.id]: e.target.checked }))}
-                          style={{ accentColor: "#4a9ee8", width: 14, height: 14, cursor: "pointer" }}
-                        />
-                        {ex.name}
-                      </label>
-                    ))}
-                  </div>
-                ))}
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8, padding: "8px 0" }}>
                   <div style={{ fontSize: 12, color: "#888", minWidth: 100, flexShrink: 0 }}>
                     Session RPE: <strong style={{ color: "#ced2f0" }}>{sessionRPE[`${activeDay}_${venue}`] ?? "—"}/10</strong>
@@ -9988,7 +9909,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                   <button
                     disabled={isCommitting}
                     onClick={async () => {
-                    const checkedIds = new Set(Object.keys(pendingChecked).filter(id => pendingChecked[id]))
+                    const checkedIds = new Set(eligible.filter(ex=>isChecked(day,"exercise",ex.id)).map(ex=>ex.id))
                     await logSession(venue, checkedIds)
                   }}
                     style={{ flex: 1, padding: 10, background: venue === "knr" ? "#0F6E56" : "#185FA5", color: "#fff", border: "none", borderRadius: 7, fontSize: 13, fontWeight: 600, cursor: isCommitting ? "wait" : "pointer", fontFamily: "inherit", opacity: isCommitting ? 0.7 : 1 }}>
@@ -10006,21 +9927,6 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 
           return (
             <button key={venue} onClick={() => {
-              const day = activeDay
-              const prog = getProgDay(day)
-              const allExs = [
-                ...(prog.exercises || []).map(ex => ({ id: ex.id, venue: ex.venue || null })),
-                ...getRenderableCustomExercises(day).map(e => ({ id: e.id, venue: null }))
-              ]
-              const isYmca = venue === "ymca"
-              const budgetOverride = timeBudgetChecklistOverrides[day] || null
-              setPendingChecked(Object.fromEntries(allExs.map(ex => [
-                ex.id,
-                Object.prototype.hasOwnProperty.call(budgetOverride || {}, ex.id)
-                  ? !!budgetOverride[ex.id]
-                  : (isChecked(day, "exercise", ex.id) && (ex.venue == null || (isYmca ? ex.venue === "YMCA" : ex.venue === "KNR")))
-              ])))
-              setPendingOmissionDispositions({})
               setPendingVenue(venue)
             }}
               style={{ width: "100%", padding: 13, background: venue === "knr" ? "#0F6E56" : "#185FA5", color: "#fff", border: "none", borderRadius: 7, fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: "inherit", marginBottom: 8 }}>
