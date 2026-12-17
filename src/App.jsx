@@ -2451,15 +2451,17 @@ function withSwipeVariants(exercise) {
     }]))
   }}
 }
-function isSwipeLoad(value) {
-  return /^\d+(?:\.\d+)?(?:\s*(?:lb|lbs|kg))?$/i.test(String(value ?? "").trim()) && parseFloat(value) > 0
+function isSwipeLoad(value, variant) {
+  const text = String(value ?? "").trim()
+  if (String(variant).endsWith("_band")) return /^(?:[a-z][a-z0-9 -]* band|band [a-z][a-z0-9 -]*)$/i.test(text)
+  return /^\d+(?:\.\d+)?(?:\s*(?:lb|lbs))?$/i.test(text) && parseFloat(text) > 0
 }
 function swipeHistory(log, id, key, name, beforeDate) {
   if (!Array.isArray(log)) return null
   const recent = log.filter(s => /^\d{4}-\d{2}-\d{2}/.test(String(s.date || "")) && String(s.date).slice(0,10) < beforeDate)
     .sort((a,b) => String(b.date).localeCompare(String(a.date)))
   for (const session of recent) {
-    const match = (session.exercises || []).find(e => e.exercise_id === id && e.variant === key && e.variant_name === name && isSwipeLoad(e.actual?.load))
+    const match = (session.exercises || []).find(e => e.exercise_id === id && e.variant === key && e.variant_name === name && isSwipeLoad(e.actual?.load, key))
     if (match) return { load: String(match.actual.load), date: String(session.date).slice(0,10), venue: session.venue || null }
   }
   return null
@@ -2495,7 +2497,7 @@ function ExerciseSwipe({ exercise, activeKey, history, date, currentLoad, onSele
       {item.swipeAlternative && <div style={{ fontSize: 11, color: "#cbd5e1", marginTop: 5 }}>{prior ? "Last exact variation: " + prior.date + (prior.venue ? " · " + prior.venue : "") + ". Verify equipment and units before reusing." : "No exact variation history. Start with a light trial set, keep 2–3 reps in reserve, and enter the actual resistance."}</div>}
       {injuryFlagged && <div style={{ fontSize: 11, color: "#fbbf24", marginTop: 5 }}>Active injury flag on this movement. Alternatives are not independently injury-cleared.</div>}
       <button type="button" disabled={selected} onClick={() => onSelect(key)} style={{ ...buttonStyle, width: "100%", marginTop: 8, background: selected ? "#172033" : "#185FA5", opacity: selected ? .7 : 1 }}>
-        {selected ? "Selected · swipe for alternatives" : "Select this variation · resets load"}
+        {selected ? "Selected · swipe for alternatives" : "Select variation · reset load and dose"}
       </button>
     </div>
   )
@@ -7803,7 +7805,10 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     // Fallback to PROG for any day not in PLAN
     return PROG[day] || { stretch: [], warmup: [], cooldown: [], exercises: [], core: [] }
   }
-  const getVariant = (exId) => variants[exId] || "machine"
+  const getVariant = (exId) => {
+    const selected = variants[exId]
+    return selected && (["machine", "db", "friendly"].includes(selected) || SWIPE_VARIANTS[exId]?.some(([key]) => key === selected)) ? selected : "machine"
+  }
 
   const getF = (day, exId) => {
     const k = `${day}_${exId}`
@@ -8454,9 +8459,9 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 
     const filteredExercises = checkedIds != null ? exercises.filter(ex => checkedIds.has(ex.exercise_id)) : exercises
     const filteredCustomExs = checkedIds != null ? customExs.filter(ex => checkedIds.has(ex.exercise_id)) : customExs
-    const uncalibrated = filteredExercises.find(ex => SWIPE_VARIANTS[ex.exercise_id]?.some(([key]) => key === ex.variant) && !isSwipeLoad(ex.actual?.load))
+    const uncalibrated = filteredExercises.find(ex => SWIPE_VARIANTS[ex.exercise_id]?.some(([key]) => key === ex.variant) && !isSwipeLoad(ex.actual?.load, ex.variant))
     if (uncalibrated) {
-      const message = "Enter actual load for " + uncalibrated.variant_name + " before logging."
+      const message = "Enter actual load (lb, or band description) for " + uncalibrated.variant_name + " before logging."
       setLogCommitError(message)
       showToast(message, 5000)
       return false
@@ -9163,7 +9168,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           <div style={{ display: "flex", gap: 8, marginBottom: 6 }}>
             {fieldInput("Sets", "sets", v?.sets)}
             {fieldInput("Reps", "reps", v?.reps)}
-            {fieldInput("Load", "load", v?.load)}
+            {fieldInput(v?.swipeAlternative ? (vk.endsWith("_band") ? "Band (e.g. light band)" : "Load (lb)") : "Load", "load", v?.load)}
           </div>
           {v?.note && <div style={{ fontSize: 11, color: "#555", lineHeight: 1.4, paddingTop: 5, borderTop: "1px solid #1a1a1a", marginBottom: 4 }}>{v.note}</div>}
           {!isCustom && injuryTag(getInjuryNote(
@@ -9286,7 +9291,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
             </div>
           </div>
         )}
-        {swipePanel}
+        {(quickLog || !collapsed) && swipePanel}
         {!collapsed && expandedEditor}
       </div>
     )
