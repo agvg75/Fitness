@@ -20101,13 +20101,14 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
 
 
   const sendMessage = async () => {
-    if (!dataAccess) { setIsOpen(true); return }
+    if (!dataAccess) return
     if (reasoningMode !== 'logging') return sendAdvancedMessage()
     return sendLegacyMessage()
   }
   const sendLegacyMessage = async () => {
     const text = inputValue.trim()
     if (!text || isLoading) return
+    setModelUsed("claude-sonnet-5-5 · logging")
 
     // Undo last trainer write without API call
     if (/^(undo|delete|remove)\s*(last)?\s*(entry|log|weight|mtp)?$/i.test(text)) {
@@ -20634,7 +20635,7 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
             />
             <button
               onClick={() => { if (pendingAction || pendingActionRef.current) { handleConfirmAction(inputValue); setInputValue("") } else { sendMessage() } }}
-              disabled={isLoading || !inputValue.trim()}
+              disabled={isLoading || !inputValue.trim() || (!dataAccess && !pendingAction && !pendingActionRef.current)}
               style={{
                 width: 34, height: 34, borderRadius: "50%", border: "none", cursor: isLoading || !inputValue.trim() ? "default" : "pointer",
                 background: isLoading || !inputValue.trim() ? "rgba(56,189,248,0.15)" : "#185FA5",
