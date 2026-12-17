@@ -6817,10 +6817,12 @@ function MissedWorkSuggestionsPreview({ preview }) {
   const debugRows = [...(preview.actionable || []), ...(preview.excluded || [])]
 
   return (
-    <div style={{ marginBottom: 10, padding: "10px 12px", background: "rgba(14,165,233,0.055)", border: "1px solid rgba(14,165,233,0.22)", borderRadius: 8 }}>
-      <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: "0.14em", color: "#7dd3fc", marginBottom: preview.actionable.length ? 8 : 3 }}>
-        MISSED WORK SUGGESTIONS
-      </div>
+    <details style={{ marginBottom: 10, background: "rgba(14,165,233,0.055)", border: "1px solid rgba(14,165,233,0.22)", borderRadius: 8, overflow: "hidden" }}>
+      <summary style={{ padding: "12px", minHeight: 44, boxSizing: "border-box", cursor: "pointer", fontSize: 12, fontWeight: 700, color: "#7dd3fc" }}>
+        Missed Work Suggestions
+        <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 500, color: "#94a3b8" }}>· {preview.actionable.length} suggested</span>
+      </summary>
+      <div style={{ padding: "0 12px 10px" }}>
       {preview.actionable.map(row => (
         <div key={row.candidate_id} style={{ padding: "8px 0", borderTop: "1px solid rgba(125,211,252,0.1)" }}>
           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
@@ -6859,7 +6861,8 @@ function MissedWorkSuggestionsPreview({ preview }) {
           <div style={{ fontSize: 9, color: "#475569" }}>Validation preview only · provisional day budgets · no schedule or volume changes</div>
         </div>
       )}
-    </div>
+      </div>
+    </details>
   )
 }
 
@@ -10470,7 +10473,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           <div role="status" style={{ color: gymDraftWarning ? "#f87171" : "#94a3b8", fontSize: 11, marginBottom: 9 }}>
             {gymDraftWarning || (gymDraftReady ? "Workout inputs autosave on this device as you type, including when your phone sleeps. Not synced to other devices until logged." : "Waiting to restore your saved workout draft…")}
           </div>
-          <MissedWorkSuggestionsPreview preview={missedWorkPreview} />
+          <MissedWorkSuggestionsPreview key={`${activeDay}:${sessionDate}`} preview={missedWorkPreview} />
 
           {/* Stretch */}
           {prog.stretch?.length > 0 && checklistSection(activeDay, "stretch", prog.stretch, "#7F77DD", "Stretch", "~5 min")}
