@@ -2365,6 +2365,142 @@ function formatRxSummary(sets, reps, load) {
   return base || "No Rx"
 }
 
+// Exercise Swipe beta: only curated, same-slot movement alternatives.
+// No cross-equipment load conversion and no changes to the authoritative PLAN.
+const SWIPE_VARIANTS = {
+  lateral_raise: [
+    ["lateral_machine", "Lateral raise machine", "Dedicated machine; stable setup."],
+    ["lateral_cable", "Cable lateral raise", "Single cable; adjustable line of pull."],
+    ["lateral_db", "Dumbbell lateral raise", "Free weights; resistance increases toward horizontal."],
+    ["lateral_kinesis", "Kinesis lateral raise", "Adjustable movement path; calibrate independently."],
+    ["lateral_band", "Band lateral raise", "Elastic resistance increases as the band stretches."],
+  ],
+  machine_flys: [
+    ["fly_cable", "Cable chest fly", "Adjustable pulleys; use a comfortable shoulder arc."],
+    ["fly_kinesis", "Kinesis chest fly", "Calibrate this station independently."],
+    ["fly_pecdeck", "Pec deck fly", "Dedicated machine; check availability."],
+    ["fly_db", "Dumbbell chest fly", "Bench and dumbbells; avoid an excessive stretch."],
+  ],
+  f0: [
+    ["fly_cable", "Cable chest fly", "Adjustable pulleys; use a comfortable shoulder arc."],
+    ["fly_kinesis", "Kinesis chest fly", "Calibrate this station independently."],
+    ["fly_pecdeck", "Pec deck fly", "Dedicated machine; check availability."],
+    ["fly_db", "Dumbbell chest fly", "Bench and dumbbells; avoid an excessive stretch."],
+  ],
+  chest_press_machine: [
+    ["press_db", "Flat dumbbell chest press", "Bench and dumbbells; independent load per hand."],
+    ["press_cable", "Cable chest press", "Stable stance; adjustable cable path."],
+    ["press_kinesis", "Kinesis chest press", "Calibrate this station independently."],
+  ],
+  incline_chest_press: [
+    ["incline_db", "Low-incline dumbbell press", "Keep the prescribed low incline."],
+    ["incline_machine", "Incline chest press machine", "Check seat position and comfortable shoulder arc."],
+  ],
+  rear_delt_fly: [
+    ["rear_pecdeck", "Reverse pec deck", "Dedicated machine; controlled return."],
+    ["rear_db", "Incline dumbbell rear delt fly", "Chest-supported; controlled arc."],
+    ["rear_cable", "Cable rear delt fly", "Adjustable line of resistance."],
+  ],
+  triceps_pulldown: [
+    ["pushdown_rope", "Rope cable pushdown", "Elbows stay at sides."],
+    ["pushdown_bar", "Bar cable pushdown", "Elbows stay at sides."],
+    ["pushdown_band", "Band pushdown", "Secure high anchor; increasing elastic resistance."],
+  ],
+  triceps_overhead: [
+    ["overhead_cable", "Cable overhead triceps extension", "Keep the intended overhead movement."],
+    ["overhead_db", "Dumbbell overhead triceps extension", "Use a comfortable overhead position."],
+  ],
+  th5: [
+    ["curl_db", "Supinated dumbbell curl", "Palms up; no sway."],
+    ["curl_barbell", "Supinated barbell curl", "Palms up; no sway."],
+    ["curl_cable", "Supinated cable curl", "Use a comfortable grip."],
+  ],
+  th8: [
+    ["hammer_cable", "Rope cable hammer curl", "Neutral grip; controlled return."],
+    ["hammer_db", "Dumbbell hammer curl", "Neutral grip; record load per hand."],
+  ],
+  th2: [
+    ["pulldown_cable", "Cable lat pulldown", "Elbows toward ribs."],
+    ["pulldown_machine", "Dedicated lat pulldown", "Check machine setup independently."],
+  ],
+  th1: [
+    ["row_cable", "Single-arm cable row", "Preserve unilateral execution and mid-height pull."],
+    ["row_kinesis", "Single-arm Kinesis row", "Preserve unilateral execution; calibrate independently."],
+  ],
+  th_sp: [
+    ["shoulder_db", "Seated dumbbell shoulder press", "Use a comfortable overhead arc."],
+    ["shoulder_machine", "Selectorized shoulder press", "Calibrate independently of plate-loaded equipment."],
+  ],
+  f5: [
+    ["rdl_db", "Dumbbell Romanian deadlift", "Preserve hip hinge; do not transfer barbell load."],
+    ["rdl_barbell", "Barbell Romanian deadlift", "Preserve hip hinge; record total load."],
+  ],
+  f7: [
+    ["pallof_band", "Band Pallof press", "Secure anchor; preserve anti-rotation."],
+    ["pallof_cable", "Cable Pallof press", "Preserve anti-rotation and split stance."],
+  ],
+}
+function withSwipeVariants(exercise) {
+  const base = exercise.variants?.machine
+  const alternatives = SWIPE_VARIANTS[exercise.id]
+  if (!base || !alternatives) return exercise
+  return { ...exercise, variants: {
+    ...exercise.variants,
+    ...Object.fromEntries(alternatives.map(([key, n, note]) => [key, {
+      n, sets: base.sets, reps: base.reps, load: "", note: note + " Preserve the programmed movement and stop if symptomatic.", swipeAlternative: true,
+    }]))
+  }}
+}
+function isSwipeLoad(value) {
+  return /^\d+(?:\.\d+)?(?:\s*(?:lb|lbs|kg))?$/i.test(String(value ?? "").trim()) && parseFloat(value) > 0
+}
+function swipeHistory(log, id, key, name, beforeDate) {
+  if (!Array.isArray(log)) return null
+  const recent = log.filter(s => /^\d{4}-\d{2}-\d{2}/.test(String(s.date || "")) && String(s.date).slice(0,10) < beforeDate)
+    .sort((a,b) => String(b.date).localeCompare(String(a.date)))
+  for (const session of recent) {
+    const match = (session.exercises || []).find(e => e.exercise_id === id && e.variant === key && e.variant_name === name && isSwipeLoad(e.actual?.load))
+    if (match) return { load: String(match.actual.load), date: String(session.date).slice(0,10), venue: session.venue || null }
+  }
+  return null
+}
+function ExerciseSwipe({ exercise, activeKey, history, date, currentLoad, onSelect, injuryFlagged }) {
+  const keys = Object.keys(exercise.variants || {})
+  const [previewKey, setPreviewKey] = useState(activeKey)
+  const start = useRef(null)
+  useEffect(() => { setPreviewKey(activeKey) }, [activeKey, date, exercise.id])
+  const index = Math.max(0, keys.indexOf(previewKey))
+  const key = keys[index]
+  const item = exercise.variants[key]
+  if (keys.length < 2 || !item) return null
+  const prior = item.swipeAlternative ? swipeHistory(history, exercise.id, key, item.n, date) : null
+  const move = delta => setPreviewKey(keys[Math.max(0, Math.min(keys.length - 1, index + delta))])
+  const buttonStyle = { minHeight: 36, minWidth: 36, padding: "5px 9px", border: "1px solid #334155", borderRadius: 6, background: "#111827", color: "#cbd5e1", cursor: "pointer", fontSize: 12 }
+  const selected = key === activeKey
+  return (
+    <div style={{ margin: "4px 10px 8px", padding: "9px 10px", background: "#111827", border: "1px solid #26364b", borderRadius: 7, touchAction: "pan-y" }}
+      onTouchStart={e => { const p = e.touches[0]; start.current = e.touches.length === 1 ? { x: p.clientX, y: p.clientY } : null }}
+      onTouchCancel={() => { start.current = null }}
+      onTouchEnd={e => { const p = e.changedTouches[0], a = start.current; start.current = null; if (!a || !p) return; const dx = p.clientX - a.x, dy = p.clientY - a.y; if (Math.abs(dx) >= 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) move(dx < 0 ? 1 : -1) }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+        <button type="button" aria-label="Previous exercise variation" disabled={index === 0} onClick={() => move(-1)} style={{...buttonStyle, opacity: index === 0 ? .35 : 1}}>‹</button>
+        <div aria-live="polite" style={{ flex: 1, minWidth: 0, textAlign: "center" }}>
+          <div style={{ fontSize: 10, color: "#94a3b8" }}>EXERCISE SWIPE · {index + 1} / {keys.length}{selected ? " · Selected" : ""}</div>
+          <div style={{ fontSize: 15, color: "#e5e7eb", fontWeight: 700, marginTop: 3 }}>{item.n}</div>
+          <div style={{ fontSize: 11, color: "#a5b4fc", marginTop: 4 }}>{item.sets} × {item.reps} · {selected ? (currentLoad || "Enter trial load") : item.swipeAlternative ? (prior ? "Prior load: " + prior.load : "Calibrate") : (item.load || "Calibrate")}</div>
+        </div>
+        <button type="button" aria-label="Next exercise variation" disabled={index === keys.length - 1} onClick={() => move(1)} style={{...buttonStyle, opacity: index === keys.length - 1 ? .35 : 1}}>›</button>
+      </div>
+      <div style={{ fontSize: 11, color: "#94a3b8", marginTop: 7 }}>{item.note}</div>
+      {item.swipeAlternative && <div style={{ fontSize: 11, color: "#cbd5e1", marginTop: 5 }}>{prior ? "Last exact variation: " + prior.date + (prior.venue ? " · " + prior.venue : "") + ". Verify equipment and units before reusing." : "No exact variation history. Start with a light trial set, keep 2–3 reps in reserve, and enter the actual resistance."}</div>}
+      {injuryFlagged && <div style={{ fontSize: 11, color: "#fbbf24", marginTop: 5 }}>Active injury flag on this movement. Alternatives are not independently injury-cleared.</div>}
+      <button type="button" disabled={selected} onClick={() => onSelect(key)} style={{ ...buttonStyle, width: "100%", marginTop: 8, background: selected ? "#172033" : "#185FA5", opacity: selected ? .7 : 1 }}>
+        {selected ? "Selected · swipe for alternatives" : "Select this variation · resets load"}
+      </button>
+    </div>
+  )
+}
+
 function resolveEditableField(source, key, fallback = "") {
   if (source && Object.prototype.hasOwnProperty.call(source, key)) {
     return source[key]
@@ -7659,7 +7795,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
         typeof s === "string" ? { n: s, d: "" } : { n: s.n || "", d: s.d || "" }
       )
       const exercises = reorderActivePlanExercises(
-        buildPrescribedPlanExercises(schDay),
+        buildPrescribedPlanExercises(schDay).map(withSwipeVariants),
         exerciseOrder?.[day]
       )
       return { stretch: [], warmup, cooldown, exercises, core: [], _topNote: schDay.topNote }
@@ -7693,10 +7829,10 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   }
 
   const setVariantFn = (day, exId, vk) => {
-    setVariants(prev => ({ ...prev, [exId]: vk }))
     const ex = getProgDay(day).exercises?.find(e => e.id === exId)
-    if (ex) {
+    if (ex?.variants?.[vk] && getVariant(exId) !== vk) {
       const v = ex.variants[vk]
+      setVariants(prev => ({ ...prev, [exId]: vk }))
       const k = `${day}_${exId}`
       setFields(prev => ({
         ...prev,
@@ -8318,6 +8454,13 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 
     const filteredExercises = checkedIds != null ? exercises.filter(ex => checkedIds.has(ex.exercise_id)) : exercises
     const filteredCustomExs = checkedIds != null ? customExs.filter(ex => checkedIds.has(ex.exercise_id)) : customExs
+    const uncalibrated = filteredExercises.find(ex => SWIPE_VARIANTS[ex.exercise_id]?.some(([key]) => key === ex.variant) && !isSwipeLoad(ex.actual?.load))
+    if (uncalibrated) {
+      const message = "Enter actual load for " + uncalibrated.variant_name + " before logging."
+      setLogCommitError(message)
+      showToast(message, 5000)
+      return false
+    }
     const prescriptionContext = buildPrescriptionContext({
       planDay: PLAN[day],
       day,
@@ -8929,7 +9072,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     const workoutSuggestion = isCustom ? rawWorkoutSuggestion : gateRunningRampSuggestion(ex.id, rawWorkoutSuggestion)
     const structuredFlags = !isCustom ? getStructuredExerciseFlags(ex.id) : []
     const history = !isCustom ? getExerciseHistory(ex.n, schedLog, canonicalSessions) : []
-    const historySparkline = !isCustom && history.length >= 3 ? (() => {
+    const historySparkline = !isCustom && !SWIPE_VARIANTS[ex.id] && history.length >= 3 ? (() => {
       const weights = history.map(h => h.weight)
       const minW = Math.min(...weights)
       const maxW = Math.max(...weights)
@@ -8960,7 +9103,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 
     const toggleExpanded = () => setExpandedCards(prev => ({ ...prev, [cardKey]: collapsed }))
 
-    const variantControls = !isCustom && Object.keys(ex.variants || {}).length > 1 && ["machine", "db", "friendly"].map(k => {
+    const variantControls = !isCustom && !SWIPE_VARIANTS[ex.id] && Object.keys(ex.variants || {}).length > 1 && ["machine", "db", "friendly"].map(k => {
       if (!ex.variants[k]) return null
       const lbl = k === "machine" ? "Machine" : k === "db" ? "DB" : fl
       const active = vk === k
@@ -8975,6 +9118,11 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
       )
     })
 
+    const swipePanel = !isCustom && SWIPE_VARIANTS[ex.id] && <ExerciseSwipe key={cardKey} exercise={ex} activeKey={vk} history={schedLog} date={sessionDate} currentLoad={displayLoad} injuryFlagged={structuredFlags.length > 0} onSelect={key => {
+      if (structuredFlags.length && !window.confirm("This movement has an active injury flag. The alternative has not been independently cleared. Continue only if appropriate?")) return
+      setVariantFn(day, ex.id, key)
+      setExpandedCards(prev => ({ ...prev, [quickLog ? ex.id : cardKey]: true }))
+    }} />
     const fieldInput = (lbl, fKey, rxVal) => (
       <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 3 }}>
         <div style={{ fontSize: 9, color: "#555", textTransform: "uppercase", letterSpacing: "0.08em" }}>{lbl}</div>
@@ -9067,7 +9215,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
               TIMER
             </button>
             <span style={{ fontSize: 11, color: "#555", flexShrink: 0 }}>
-              {(v?.sets || ex.def?.[0]?.[0] || "3")}×{(v?.reps || ex.def?.[0]?.[1] || "—")} @ {(v?.load || ex.def?.[0]?.[2] || "—")}
+              {displaySummary}
             </span>
             <button
               onClick={() => toggleGuide(ex.id)}
@@ -9075,11 +9223,6 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
             >
               form
             </button>
-            {expandedCards[ex.id] && (
-              <div style={{ position: "absolute", left: 0, right: 0, top: "100%", zIndex: 100, background: "#0d0e1c", border: "1px solid #1a1b2e", borderRadius: 6, padding: 10, marginTop: 4 }}>
-                {expandedEditor}
-              </div>
-            )}
           </div>
         ) : (
           <div
@@ -9143,7 +9286,8 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
             </div>
           </div>
         )}
-        {!quickLog && !collapsed && expandedEditor}
+        {swipePanel}
+        {!collapsed && expandedEditor}
       </div>
     )
   }
@@ -10015,7 +10159,10 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 	            Set Timer
 	          </button>
           <button
-            onClick={() => setQuickLog(q => !q)}
+            onClick={() => {
+              setQuickLog(q => !q)
+              if (!quickLog) setOpenSections(current => ({ ...current, main: true, stretch: false, warmup: false, cooldown: false, tendon: false, timeBudget: false, diagnostics: false }))
+            }}
             style={{
               padding: "5px 12px", borderRadius: 6, fontSize: 11, fontWeight: 700,
               border: `1px solid ${quickLog ? "#4a9ee8" : "#1e2a3a"}`,
@@ -10023,7 +10170,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
               color: quickLog ? "#4a9ee8" : "#555", cursor: "pointer"
             }}
           >
-            Quick
+            {quickLog ? "Exit Gym Focus" : "Gym Focus"}
           </button>
 	          <button onClick={() => setSchedView(v => v === "log" ? "schedule" : "log")} style={buttonStyle(false)}>
 	            {schedView === "log" ? "◀ Schedule" : `Log (${schedLog.length})`}
