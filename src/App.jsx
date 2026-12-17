@@ -48,6 +48,9 @@ import { createClient } from "@supabase/supabase-js"
 import { generateTrainerReport } from "./exportReport"
 import MetricValue from './components/MetricValue'
 import CoachEntry from './components/CoachEntry'
+import { summarizeMuscleBalance } from './lib/muscleBalance.js'
+import { rankRedistribution } from './lib/redistribution.js'
+import { AUGUST_EXERCISE_TAXONOMY } from './lib/missedWorkCompatibility.js'
 import DuplicateReviewPanel from "./components/DuplicateReviewPanel.jsx"
 import { useMetricSnapshot } from './lib/useMetricSnapshot'
 import { createReleaseUpdateMonitor, reloadWithDurableState, RUNNING_RELEASE_ID } from './lib/releaseUpdate.js'
@@ -19427,6 +19430,247 @@ LIFT CONFIG
   Run ceiling: ${getMtpCeiling()} mi (MTP protocol) | Next race: St. Jude 10K 2026-09-19`
 }
 
+function trainerLocalDate(date) {
+  return [date.getFullYear(), String(date.getMonth()+1).padStart(2,"0"), String(date.getDate()).padStart(2,"0")].join("-")
+}
+
+function buildTrainerScheduleEvidence({ schedLog = [], ocItems = [], now = new Date() } = {}) {
+  const today = trainerLocalDate(now)
+  const dateAt = offset => {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate()+offset, 12)
+    return { date: trainerLocalDate(date), day: DAY_KEYS_BY_JS_DAY[date.getDay()] }
+  }
+  const log = (Array.isArray(schedLog) ? schedLog : []).filter(row => row && !row.deleted && !row.excluded && !row.is_preview)
+  const custom = readLocalJson("wt-custom-exercises", {}) || {}
+  const registry = readCustomExerciseRegistry()
+  const regions = id => AUGUST_EXERCISE_TAXONOMY[id]?.primary_regions || []
+  const planFor = ({date,day}) => {
+    const plan = PLAN[day] || {}
+    const base = (plan.sections || []).flatMap(section => (section.ex || []).map(ex => ({
+      id: ex.id, name: ex.name, sets: ex.def?.length ?? null, regions: regions(ex.id)
+    })))
+    const entries = Array.isArray(custom[day]) ? custom[day] : []
+    const regular = filterRenderableCustomExercises(entries.filter(e => !e.one_off_date), PLAN)
+    const oneOff = filterRenderableCustomExercises(entries.filter(e => e.one_off_date === date), {[day]: plan})
+    const extras = [...regular.filter(e => !oneOff.some(o => o.id === e.id)), ...oneOff].map(e => ({
+      id: e.id, name: e.n, sets: e.sets ?? null, regions: regions(e.id), custom: true
+    }))
+    return {date, day, strength: [...base,...extras], tendon: (plan.tendon || []).map(e => ({name:e.name,id:e.id,sets:e.def?.length ?? null,regions:regions(e.id)})), cardio: plan.cardio || null}
+  }
+  const past = Array.from({length:15}, (_,i) => dateAt(i-14)).map(({date,day}) => {
+    const rows = log.filter(row => getScheduleLogEntryDate(row) === date)
+    return {date, day, status: rows.length ? "recorded sessions; completeness depends on logging" : "no schedule log; unknown", sessions: rows.map(row => ({
+      source: row.source || null, session_id: row.session_id || row.id || null, prescribed_day: row.day || null,
+      exercises: (Array.isArray(row.exercises) ? row.exercises : []).filter(e => e && e.completed !== false && !e.omitted).map(e => {
+        const id = getExerciseKey(e, registry)
+        return {id, name:e.exercise_name || e.name || e.n || id, variant:e.variant || null, variant_name:e.variant_name || null, sets:e.actual?.sets ?? e.sets ?? null, reps:e.actual?.reps ?? e.reps ?? null, load:e.actual?.load ?? e.load ?? null, regions:regions(id)}
+      }),
+      legacy_exercise_ids: !row.exercises?.length && row.data ? Object.keys(row.data) : [],
+      tendon: (row.tendon_work || []).map(e => e.name || e.id),
+      tendonDetails: (row.tendon_work || []).map(e => ({id:e.id || e.exercise_id,name:e.name || e.exercise_name,sets:e.actual?.sets ?? e.sets ?? null})),
+      cardio: row.cardio || [], rpe: row.rpe ?? null,
+      prescribed_strength_ids: row.prescription_context?.prescribed_strength_ids ?? null,
+      omissions: row.omission_dispositions ?? null
+    }))}
+  })
+  const future = Array.from({length:8}, (_,i) => planFor(dateAt(i)))
+  const previews = future.slice(0,7).filter(d => {
+    // Existing compatibility engine is intentionally limited to current training week.
+    const monday = dateAt(-((now.getDay()+6)%7)).date
+    const sunday = dateAt(6-((now.getDay()+6)%7)).date
+    return d.date >= monday && d.date <= sunday
+  }).map(d => {
+    const result = selectMissedWorkPreview({sessions:log, selectedDate:d.date, selectedDay:d.day, currentPlan:PLAN, currentCardio:CARDIO, ocState:ocItems})
+    const summarize = row => ({exercise:row.exercise_name, id:row.source_exercise_id, source_date:row.source_session_date, action:row.action, reason:row.preview_rationale, confidence:row.uncertainty_label, omission:row.omission_label, existing_slot:row.existing_slot_name, exclusions:row.debug?.hard_exclusions || []})
+    return {date:d.date, candidates:result.actionable.map(summarize), exclusions:result.excluded.map(summarize)}
+  })
+  return JSON.stringify({today, warning:"Current plan is prospective, not historical evidence. Empty regions mean unknown, not no overlap. Region tags include compound overlap and are not direct-set equivalents. No log means unknown. Compatibility candidates are previews, not permission to add volume. Custom entries may not be represented in compatibility scores.", logged:past, plan:future, missed_work:previews, redistribution:rankRedistribution({sessions:log,today,currentPlan:PLAN,currentCardio:CARDIO,ocState:ocItems,readiness:null,customPlan:Object.fromEntries(future.map(d=>[d.date,d.strength.filter(e=>e.custom).map(e=>e.id)]))}), muscle_balance:summarizeMuscleBalance({today,logged:past,plan:future})})
+}
+
+function assembleAdaptiveTrainerContext({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, mealRecords, sleepRecords, biometricRecords, schedLog, readinessScore, progressionState }) {
+  const today = trainerLocalDate(new Date())
+  const dayName = new Date().toLocaleDateString('en-US', { weekday: 'long' })
+
+  // ── Readiness and TSB ──────────────────────────────────────────────────────
+  const tsbNow = tsbData?.currentOverallTsb != null ? Number(tsbData.currentOverallTsb).toFixed(1) : "?"
+  const load14 = tsbData?.currentLoad14 != null ? Number(tsbData.currentLoad14).toFixed(0) : "?"
+  const readiness = readinessScore != null ? `${Math.round(readinessScore)}%` : "?"
+  const tsbLine = `TSB: ${tsbNow} | 14d load: ${load14} | Readiness: ${readiness}`
+  const runState = tsbData?.currentRow?.runningState || 'build'
+  const stateLine = runState !== 'build'
+    ? `Running state: ${runState === 'rest' ? 'forced rest (detraining tau active)' : 'return-to-training (accelerated rebuild tau active)'}`
+    : ''
+  const riskFlag = (tsbData?.currentOverallTsb < -7 && tsbData?.currentLoad14 > 700)
+    ? "⚠ RISK ZONE: TSB below -7 and 14d load above 700 — reduce intensity"
+    : "Risk threshold not triggered by available values; missing data is not clearance"
+
+  // ── OC issues ─────────────────────────────────────────────────────────────
+  const ocLines = (ocItems || []).filter(i => i.currentScore > 0)
+    .map(i => `  ${i.location || i.label || "Unknown"}: score ${i.currentScore}/6, ${i.episodeCount || 0} episode(s)`)
+    .join("\n") || "  None active"
+
+  // ── Last logged session ────────────────────────────────────────────────────
+  const sortedLog = (schedLog || [])
+    .filter(e => e.date || e.session_date)
+    .sort((a, b) => (b.date || b.session_date || "").localeCompare(a.date || a.session_date || ""))
+  const lastEntry = sortedLog[0]
+  const lastSessionLine = lastEntry
+    ? (() => {
+        const d = lastEntry.date || lastEntry.session_date || "?"
+        const dayLabel = lastEntry.day || lastEntry.dayKey || "?"
+        const exercises = lastEntry.exercises || lastEntry.log || []
+        const exSummary = Array.isArray(exercises) && exercises.length
+          ? exercises.slice(0, 5).map(e => {
+              const name = e.exercise_name || e.name || e.n || e.exercise_id || "?"
+              const reps = e.actual?.reps || e.reps || e.r || "?"
+              const load = e.actual?.load || e.load || e.w || "?"
+              return `${name} ${reps}@${load}`
+            }).join(", ")
+          : lastEntry.data && typeof lastEntry.data === "object"
+            ? Object.entries(lastEntry.data).slice(0, 5).map(([name, sets]) => {
+                const first = Array.isArray(sets) ? sets[0] : sets
+                return `${name} ${first?.r || "?"}@${first?.w || "?"}`
+              }).join(", ")
+            : "exercises not detailed"
+        return `  ${d} (${dayLabel}): ${exSummary}`
+      })()
+    : "  No logged sessions found in schedLog"
+
+  // ── Recent sessions (canonical) ────────────────────────────────────────────
+  const sessionLines = (sessions60 || []).slice(0, 30).map(s => {
+    const d = s.start_date?.slice(0, 10) || s.date || "?"
+    const type = s.canonical_type || s.type || "?"
+    const dur = s.duration_min != null ? `${Math.round(s.duration_min)}min` : "?min"
+    const dist = s.distance_mi != null ? ` ${Number(s.distance_mi).toFixed(1)}mi` : ""
+    const load = s.load != null ? ` load:${Number(s.load).toFixed(0)}` : ""
+    return `  ${d} | ${type} | ${dur}${dist}${load}`
+  }).join("\n") || "  No sessions loaded"
+
+  // ── Current week load summary ──────────────────────────────────────────────
+  const weekStart = new Date(); weekStart.setDate(weekStart.getDate() - (weekStart.getDay() + 6) % 7); weekStart.setHours(0,0,0,0)
+  const weekSessions = (sessions60 || []).filter(s => {
+    const d = new Date(s.start_date || s.date || ""); return !isNaN(d) && d >= weekStart
+  })
+  const weekRunMi = weekSessions.filter(s => (s.canonical_type||s.type||"").toLowerCase().includes("run"))
+    .reduce((sum, s) => sum + (s.distance_mi || 0), 0)
+  const weekStrCount = weekSessions.filter(s => (s.canonical_type||s.type||"").toLowerCase().includes("strength")).length
+  const weekSwimMin = weekSessions.filter(s => (s.canonical_type||s.type||"").toLowerCase().includes("swim"))
+    .reduce((sum, s) => sum + (s.duration_min || 0), 0)
+  const weekLine = `  Running: ${weekRunMi.toFixed(1)} mi | Strength: ${weekStrCount} sessions | Swim: ${Math.round(weekSwimMin)} min`
+
+  // ── Sleep summary ──────────────────────────────────────────────────────────
+  const recentSleep = (sleepRecords || [])
+    .filter(r => r.date || r.start_at)
+    .sort((a, b) => (b.date || b.start_at || "").localeCompare(a.date || a.start_at || ""))
+    .slice(0, 7)
+  const sleepHrs = recentSleep.map(r => {
+    const min = r.duration_min || r.total_sleep_min || 0
+    return min > 0 ? (min / 60).toFixed(1) : null
+  }).filter(Boolean)
+  const sleepAvg = sleepHrs.length ? (sleepHrs.reduce((s, h) => s + parseFloat(h), 0) / sleepHrs.length).toFixed(1) : "?"
+  const last3Sleep = sleepHrs.slice(0, 3).join(", ") || "not logged"
+  const sleepLine = `  7-night avg: ${sleepAvg}h | Last 3 nights: ${last3Sleep}h | Target: 7.5h`
+  const sleepFlag = parseFloat(sleepAvg) < 6.5 ? "  ⚠ Sleep below 6.5h avg — recovery and VO2 estimate both affected" : ""
+
+  // ── Weight trend ───────────────────────────────────────────────────────────
+  const recentWeight = (biometricRecords || [])
+    .filter(r => r.weight_lb || r.value)
+    .sort((a, b) => (b.date || b.recorded_at || "").localeCompare(a.date || a.recorded_at || ""))
+    .slice(0, 7)
+  const latestWeight = recentWeight[0]
+  const weightLine = latestWeight
+    ? `  Latest: ${latestWeight.weight_lb || latestWeight.value} lb (${latestWeight.date || latestWeight.recorded_at?.slice(0,10) || "?"})`
+    : "  No recent weight logged"
+
+  // ── Today's schedule ───────────────────────────────────────────────────────
+  const todayPlan = buildTrainerScheduleEvidence({ schedLog, ocItems, now: new Date() })
+
+  // ── Today's nutrition ──────────────────────────────────────────────────────
+  // mealRecords uses the lift_meal_records schema; ufd-meal-entries is the primary source
+  // Read directly from localStorage to get the correct entries
+  const ufdEntries = (() => { try { return JSON.parse(localStorage.getItem("ufd-meal-entries") || "[]") } catch { return [] } })()
+  const todayMeals = [
+    ...ufdEntries.filter(m => (m.date || "").slice(0, 10) === today),
+    ...(mealRecords || []).filter(m => (m.date || "").slice(0, 10) === today)
+  ].filter((m, i, arr) => arr.findIndex(x => x.id === m.id) === i) // deduplicate by id
+  const totalCal  = todayMeals.reduce((s, m) => s + (Number(m.calories) || m.total_calories || 0), 0)
+  const totalProt = todayMeals.reduce((s, m) => s + (Number(m.protein_g) || m.total_protein_g || 0), 0)
+  const mealLines = todayMeals.length
+    ? todayMeals.map(m => {
+        const name = m.preset_name || m.meal_type || m.meal || "meal"
+        const cal = Number(m.calories) || m.total_calories || 0
+        const prot = Number(m.protein_g) || m.total_protein_g || 0
+        return `  ${name}: ${cal} cal, ${prot}g protein`
+      }).join("\n")
+    : "  Nothing logged yet today"
+  const protRemaining = Math.max(0, (liftConfig?.protein_target_g ?? 140) - totalProt)
+  const calRemaining = Math.max(0, (liftConfig?.fat_loss_target ?? 1700) - totalCal)
+  const nutritionSummary = todayMeals.length
+    ? `  Total: ${totalCal} cal (${calRemaining} remaining) | ${Math.round(totalProt)}g protein (${Math.round(protRemaining)}g remaining)`
+    : "  No meals logged yet today — log breakfast, lunch, dinner for Apple Watch calibration"
+
+  // ── Upcoming races ─────────────────────────────────────────────────────────
+  const upcomingRaces = (raceCalendar || [])
+    .filter(r => r.date >= today)
+    .slice(0, 4)
+    .map(r => {
+      const daysOut = Math.round((new Date(r.date) - new Date(today)) / 86400000)
+      return `  ${r.date} (${daysOut}d): ${r.name} — ${r.dist_mi} mi`
+    })
+    .join("\n") || "  None upcoming"
+
+  const activeGoals = "Confirm current goals with user; historical dated goals are not current prescriptions."
+  
+  const poeSection = buildPoeContextSection(progressionState, schedLog)
+
+  return `=== LIVE STATE SNAPSHOT — ${dayName} ${today} ===
+
+READINESS
+${tsbLine}
+${stateLine}
+${riskFlag}
+
+DATED TRAINING EVIDENCE (past 14 days, next 7 days)
+  ${todayPlan}
+
+LAST LOGGED SESSION
+${lastSessionLine}
+
+THIS WEEK'S LOAD
+${weekLine}
+
+SLEEP
+${sleepLine}
+${sleepFlag}
+
+WEIGHT
+${weightLine}
+
+ACTIVE OC ISSUES
+${ocLines}
+
+${poeSection ? `${poeSection}\n` : ""}
+
+UPCOMING RACES
+${upcomingRaces}
+
+ACTIVE PROGRAM GOALS
+${activeGoals}
+
+TODAY'S NUTRITION
+${mealLines}
+${nutritionSummary}
+  Targets: ${liftConfig?.fat_loss_target ?? 1700} cal | ${liftConfig?.protein_target_g ?? 140}g protein
+
+RECENT SESSIONS (last 30, newest first)
+${sessionLines}
+
+LIFT CONFIG
+  tau1: ${liftConfig?.tau1 ?? 27}d | tau2: ${liftConfig?.tau2 ?? 18}d
+  Historical BF: ${liftConfig?.pct_fat ?? 25.4}% (DEXA 2026-04-27; not a current measurement)
+  Run ceiling: ${getMtpCeiling()} mi (MTP protocol)`
+}
+
 const FingerprintIcon = ({ size = 38 }) => {
   const cx = size / 2, cy = size / 2
   const rings = [
@@ -19461,6 +19705,10 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
     try { return JSON.parse(localStorage.getItem(TRAINER_STORAGE_KEY) || "[]") } catch { return [] }
   })
   const [inputValue, setInputValue] = React.useState("")
+  const [reasoningMode,setReasoningMode]=React.useState(()=>{try{const v=localStorage.getItem("lift-trainer-mode");return ["quick","adaptive","deep","logging"].includes(v)?v:"adaptive"}catch{return "adaptive"}})
+  const [modelUsed,setModelUsed]=React.useState("")
+  const [dataAccess,setDataAccess]=React.useState(false)
+  const chooseMode=m=>{setReasoningMode(m);setModelUsed("");try{localStorage.setItem("lift-trainer-mode",m)}catch{}}
   const [isLoading, setIsLoading] = React.useState(false)
   const messagesEndRef = React.useRef(null)
   const inputRef = React.useRef(null)
@@ -19550,7 +19798,7 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
           "anthropic-dangerous-direct-browser-access": "true"
         },
         body: JSON.stringify({
-          model: "claude-sonnet-4-20250514",
+          model: "claude-sonnet-5-5",
           max_tokens: 600,
           system: "Return ONLY a JSON array, no markdown, no explanation. Each element must have: name (string), quantity (string), calories (number), protein_g (number), carbs_g (number), fat_g (number), fiber_g (number). Be realistic with portion sizes. For photos, estimate portions based on visual plate size and typical serving norms.",
           messages: [{ role: "user", content: userContent }]
@@ -19822,16 +20070,53 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
     return null
   }
 
-  const sendMessage = async () => {
+  const sendAdvancedMessage = async () => {
     const text = inputValue.trim()
     if (!text || isLoading) return
+
+    const userMsg={role:"user",content:text,ts:Date.now()}
+    const updatedMsgs=[...messages,userMsg]
+    saveMessages(updatedMsgs)
+    setInputValue("")
+    setIsLoading(true)
+    setModelUsed("")
+    try {
+      if(!dataAccess) throw new Error("Enable training-data access above before sending your question.")
+      const auth=await supabase?.auth.getSession()
+      const token=auth?.data?.session?.access_token
+      if(!token)throw new Error("Sign in to LIFT before using the advanced trainer.")
+      const context=assembleAdaptiveTrainerContext({sessions60,ocItems,tsbData,raceCalendar,liftConfig,mealRecords,sleepRecords,biometricRecords,schedLog,readinessScore,progressionState})
+      const evidence=JSON.parse(buildTrainerScheduleEvidence({schedLog,ocItems}))
+      let journal=[]
+      try{journal=JSON.parse(localStorage.getItem("lift-beta-advisor-v1:"+(auth?.data?.session?.user?.id||"local"))||"[]")}catch{}
+      const res=await fetch("/api/trainer-agent",{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},body:JSON.stringify({mode:reasoningMode,question:text,history:messages.slice(-12).map(m=>({role:m.role,content:String(m.content||"").slice(0,8000)})),context,evidence,journal:Array.isArray(journal)?journal.slice(-50):[]})})
+      const result=await res.json()
+      if(!res.ok)throw new Error(result.error||"Trainer request failed.")
+      setModelUsed(result.model||"")
+      saveMessages([...updatedMsgs,{role:"assistant",content:result.answer,ts:Date.now()}])
+    } catch(err){
+      saveMessages([...updatedMsgs,{role:"assistant",content:"Trainer: "+err.message,ts:Date.now()}])
+    } finally {setIsLoading(false)}
+  }
+
+
+  const sendMessage = async () => {
+    if (!dataAccess) return
+    if (reasoningMode !== 'logging') return sendAdvancedMessage()
+    return sendLegacyMessage()
+  }
+  const sendLegacyMessage = async () => {
+    const text = inputValue.trim()
+    if (!text || isLoading) return
+    setModelUsed("claude-sonnet-5-5 · logging")
 
     // Undo last trainer write without API call
     if (/^(undo|delete|remove)\s*(last)?\s*(entry|log|weight|mtp)?$/i.test(text)) {
       const lastWrite = [...messages].reverse().find(m => m.role === "assistant" && (m.content.includes("logged.") || m.content.includes("Logged")))
       if (lastWrite && lastWrite.content.includes("weight")) {
         const existing = JSON.parse(localStorage.getItem("lift_biometric_records") || "[]")
-        const cleaned = existing.filter(r => r.source !== "trainer")
+        const trainerIndex = existing.findLastIndex(r => r.source === "trainer")
+        const cleaned = existing.filter((_,i) => i !== trainerIndex)
         localStorage.setItem("lift_biometric_records", JSON.stringify(cleaned))
         const msg = { role: "assistant", content: "Last trainer weight entry removed from local records.", ts: Date.now() }
         saveMessages([...messages, { role: "user", content: text, ts: Date.now() }, msg])
@@ -19839,7 +20124,7 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
         return
       }
       if (lastWrite && lastWrite.content.includes("MTP")) {
-        const msg = { role: "assistant", content: "To remove an MTP entry, go to the OC tab and delete it there. Trainer cannot remove OC items automatically.", ts: Date.date() }
+        const msg = { role: "assistant", content: "To remove an MTP entry, go to the OC tab and delete it there. Trainer cannot remove OC items automatically.", ts: Date.now() }
         saveMessages([...messages, { role: "user", content: text, ts: Date.now() }, msg])
         setInputValue("")
         return
@@ -19878,7 +20163,7 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
           "anthropic-dangerous-direct-browser-access": "true"
         },
         body: JSON.stringify({
-          model: "claude-sonnet-4-20250514",
+          model: "claude-sonnet-5-5",
           max_tokens: 1024,
           system: `Today is ${new Date().toLocaleDateString('en-CA', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. The current time is ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}.\n\n${getTrainerSystemPrompt()}`,
           messages: apiMessages,
@@ -20214,6 +20499,12 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
             </div>
           </div>
 
+          <div style={{padding:"8px 12px",borderBottom:"1px solid #26364b",flexShrink:0,fontSize:11,color:"#cbd5e1"}}>
+            <div style={{display:"flex",gap:5}}>{["quick","adaptive","deep","logging"].map(m=><button key={m} type="button" disabled={isLoading||!!pendingAction} onClick={()=>chooseMode(m)} style={{flex:1,padding:"7px 3px",border:"1px solid #36516b",borderRadius:6,background:reasoningMode===m?"#185FA5":"#17263a",color:"#fff",fontSize:11}}>{m==="logging"?"Log":m[0].toUpperCase()+m.slice(1)}</button>)}</div>
+            <label style={{display:"block",marginTop:6,lineHeight:1.4}}><input type="checkbox" checked={dataAccess} onChange={e=>setDataAccess(e.target.checked)}/> Allow sending my training and recovery context to Anthropic</label>
+            <div style={{fontSize:10,color:"#94a3b8",marginTop:4}}>{modelUsed || (reasoningMode==="logging"?"Logging mode · confirmation required":reasoningMode==="deep"?"Opus 5.5 · read-only advice":"Sonnet 5.5 · read-only advice")}</div>
+          </div>
+
           <div style={{ flex: 1, overflowY: "auto", minHeight: 0, padding: "12px 12px 8px", display: "flex", flexDirection: "column", gap: 8 }}>
             {messages.length === 0 && (
               <div style={{ textAlign: "center", padding: "24px 16px", color: "#334", fontSize: 12, lineHeight: 1.6 }}>
@@ -20319,7 +20610,7 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
             {/* Camera button */}
             <button
               onClick={() => imageInputRef.current?.click()}
-              disabled={isLoading || !!pendingAction}
+              disabled={isLoading || !!pendingAction || !dataAccess}
               title="Photo meal lookup"
               style={{
                 width: 34, height: 34, borderRadius: "50%", border: "1px solid rgba(56,189,248,0.25)",
@@ -20344,7 +20635,7 @@ function TrainerPanel({ sessions60, ocItems, tsbData, raceCalendar, liftConfig, 
             />
             <button
               onClick={() => { if (pendingAction || pendingActionRef.current) { handleConfirmAction(inputValue); setInputValue("") } else { sendMessage() } }}
-              disabled={isLoading || !inputValue.trim()}
+              disabled={isLoading || !inputValue.trim() || (!dataAccess && !pendingAction && !pendingActionRef.current)}
               style={{
                 width: 34, height: 34, borderRadius: "50%", border: "none", cursor: isLoading || !inputValue.trim() ? "default" : "pointer",
                 background: isLoading || !inputValue.trim() ? "rgba(56,189,248,0.15)" : "#185FA5",
