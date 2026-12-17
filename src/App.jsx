@@ -6413,7 +6413,7 @@ function RaceHistoryPanel({ results, raceCalendar, skippedRaces, racePrMap }) {
   const race = results.find(r => r.id === selected)
   const primaryTime = race ? (race.official_time || race.watch_time || race.garmin_time || "—") : "—"
   const primaryPace = race ? (race.official_pace || race.avg_pace || "—") : "—"
-  const primaryTimeLabel = race?.official_time ? "official chip time" : "watch time"
+  const primaryTimeLabel = race?.official_time ? "official chip time" : race?.watch_time_estimated ? "estimated watch time" : "watch time"
 
   if (!results.length) return null
 
@@ -21174,12 +21174,34 @@ export default function App() {
       ag_label: "All Ages Male",
       notes: "PR. First genuine race effort (not protected). 165 bpm avg — near ceiling, winded at finish. MTP score 0 throughout. Wednesday protocol slot. Watch elapsed 30:47 vs chip 30:10 (start mat gap). +14 mi cycling on day (commute + tow). Prior 5K: Rivian 32:07 (10:21/mi). Improvement: 1:57 net, 37 sec/mi.",
     },
+    {
+      "id": "ugly_sweater_5k_2026",
+      "name": "Ugly Sweater 5K",
+      "date": "2026-12-12",
+      "distance_km": 5,
+      "distance_label": "5K",
+      "location": "Miller Park, Bloomington, IL",
+      "official_time": null,
+      "official_pace": null,
+      "watch_time": "32:41",
+      "watch_time_estimated": true,
+      "gps_distance_mi": 3.04,
+      "avg_speed_mph": 5.57,
+      "avg_pace": "10:45",
+      "best_pace": "9:44",
+      "avg_hr": 160,
+      "min_hr": 126,
+      "max_hr": 176,
+      "elevation_gain_m": 82.55,
+      "calories": 351,
+      "notes": "FitnessView workout at 13:00. Watch time estimated from rounded GPS distance and average pace (3.04 mi × 10:45/mi); app displays 32 min. Official chip time and placement unknown. GPS distance 3.04 mi; elevation gain 82.55 m; HR 126–176 bpm; 351 active kcal."
+    },
   ]
 
   const RACE_PR_MAP = (() => {
     const byDistance = {}
     const sorted = [...RACE_RESULTS]
-      .filter(r => r.official_time || r.watch_time)
+      .filter(r => r.official_time || (r.watch_time && !r.watch_time_estimated))
       .sort((a, b) => a.date.localeCompare(b.date))
     sorted.forEach(r => {
       const key = r.distance_label || r.distance_km
