@@ -21176,16 +21176,18 @@ export default function App() {
     },
     {
       "id": "ugly_sweater_5k_2026",
-      "name": "Ugly Sweater 5K",
+      "name": "Ugliest Sweater Run",
       "date": "2026-12-12",
-      "distance_km": 5,
-      "distance_label": "5K",
+      "distance_km": 4.828032,
+      "distance_label": "3 mi",
       "location": "Miller Park, Bloomington, IL",
       "official_time": null,
       "official_pace": null,
       "watch_time": "32:41",
       "watch_time_estimated": true,
       "gps_distance_mi": 3.04,
+      "course_distance_mi": 2.76,
+      "competitive": false,
       "avg_speed_mph": 5.57,
       "avg_pace": "10:45",
       "best_pace": "9:44",
@@ -21194,7 +21196,7 @@ export default function App() {
       "max_hr": 176,
       "elevation_gain_m": 82.55,
       "calories": 351,
-      "notes": "FitnessView workout at 13:00. Watch time estimated from rounded GPS distance and average pace (3.04 mi × 10:45/mi); app displays 32 min. Official chip time and placement unknown. GPS distance 3.04 mi; elevation gain 82.55 m; HR 126–176 bpm; 351 active kcal."
+      "notes": "Noncompetitive 3-mile advertised event. Runner reports course was 2.76 mi and continued running to reach 3 miles; GPS workout totaled 3.04 mi. Estimated watch time 32:41 covers the entire workout, not the course finish. No official chip time or placement available. FitnessView: 13:00 start, 82.55 m elevation gain, HR 126–176 bpm, 351 active kcal."
     },
   ]
 
