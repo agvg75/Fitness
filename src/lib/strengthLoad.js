@@ -1,6 +1,6 @@
 // Prospective only: missing version means legacy, never guess historical equipment.
 export const LOAD_BASES = {
-  total: "Total / machine weight (lb)",
+  total: "Total / selected machine weight (lb)",
   per_hand: "Each dumbbell (lb), reps per arm",
   one_dumbbell: "One dumbbell (lb)",
   per_side: "Each side (lb), reps per side",
@@ -22,13 +22,16 @@ export function inferLoadBasis(name, variant, rawLoad) {
   if (/\b(?:one|single) dumbbell\b|goblet|suitcase carry/.test(t)) return "one_dumbbell"
   if (/left only|right only|one side only/.test(t)) return "one_side"
   if (/single[- ]arm|one[- ]arm|unilateral/.test(t)) return "per_side"
+  // Known single-stack movements retain one selected weight even when the handle varies.
+  if (/lat pulldown|leg curl|hamstring.*curl|triceps pulldown|cable incline pushdown|face pull|reverse cable curl|cable rope curl/.test(n) && !/dumbbell|\bdb\b/.test(v)) return "total"
+  if (/pallof/.test(t)) return "per_side"
   // Alternative-specific descriptors take precedence over the parent exercise name.
   const desc = v || n
   if (/\bor\b|\//.test(desc) && /\b(?:db|dumbbell|barbell|cable|band|pec deck)\b/.test(desc) && /\bor\b/.test(desc)) return "unknown"
   if (/dumbbell overhead triceps extension/.test(desc)) return "unknown"
   if (/\bdumbbells?\b|\bdb\b/.test(desc)) return "per_hand"
   if (/barbell|smith|plate-loaded|machine|pec deck|pulldown|pushdown|cable rope|cable bar|cable curl/.test(desc)) return "total"
-  if (/cable|kinesis|crossover|pallof/.test(t)) return /pallof/.test(t) ? "total" : "unknown"
+  if (/cable|kinesis|crossover/.test(t)) return "unknown"
   if (/hammer curl/.test(n)) return "unknown"
   return "unknown"
 }
@@ -51,7 +54,11 @@ export function effectiveEnteredLoad(exercise, raw, legacyLoad) {
   const numeric = /^\d+(?:\.\d+)?(?:\s*lbs?)?$/i.test(str) ? parseFloat(str) : null
   const bw = Number(exercise.bodyweight_lb)
   switch(exercise.load_basis) {
-    case "bodyweight": return /^(BW|bodyweight)$/i.test(str) && bw > 0 ? bw : null
+    case "bodyweight": {
+      const name = String(exercise.exercise_name || exercise.name || exercise.n || "").toLowerCase()
+      // Do not pretend that planks, deadbugs and other bodyweight exercises lift the entire body.
+      return /^(BW|bodyweight)$/i.test(str) && bw > 0 && /\b(?:pull[- ]?ups?|chin[- ]?ups?)\b/.test(name) ? bw : null
+    }
     case "added": return numeric !== null && bw > 0 ? bw + numeric : null
     case "assisted": return numeric !== null && bw > numeric ? bw - numeric : null
     case "band": case "unknown": return null
@@ -74,5 +81,19 @@ export function validLoadEntry(exercise) {
   if (exercise.load_basis === "bodyweight") return /^(BW|bodyweight)$/i.test(raw)
   if (exercise.load_basis === "unknown") return false
   if (!/^\d+(?:\.\d+)?(?:\s*lbs?)?$/i.test(raw)) return false
+  if (exercise.load_basis === "assisted" && Number(exercise.bodyweight_lb) > 0 && parseFloat(raw) >= Number(exercise.bodyweight_lb)) return false
   return exercise.load_basis === "added" || exercise.load_basis === "assisted" || parseFloat(raw) > 0
+}
+
+// Only count actual repetitions; durations, distances and prescribed ranges are not rep counts.
+export function performedReps(raw) {
+  const m = String(raw ?? "").trim().match(/^(\d+)(?:\s*(?:e|each(?:\s+(?:arm|side|leg))?|per\s+(?:arm|side|leg)))?$/i)
+  return m && Number(m[1]) > 0 ? Number(m[1]) : null
+}
+
+export function exerciseCheckKey(date, day, section, id) {
+  return `${date}_${day}_${section}_${id}`
+}
+export function buildLogSelection(exercises, {selected, completed, logged, completionMode, venue}) {
+  return Object.fromEntries(exercises.map(ex => [ex.id, !!(selected(ex.id) && !logged(ex.id) && (!completionMode || completed(ex.id)) && (ex.venue == null || ex.venue === (venue === "ymca" ? "YMCA" : "KNR")))]))
 }
