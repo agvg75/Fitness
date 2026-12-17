@@ -968,13 +968,13 @@ const PLAN = {
       "Light push-up · 2×8 · bodyweight · controlled 3 sec down · pec and shoulder activation",
       "Wrist circles · 10 each direction · elbow joint prep before heavy pressing",
     ],
-    topNote: "YMCA only — KNR suspended until September. Chest and Triceps hypertrophy day (redistribution 2026-08). Sequence: Chin-ups (2 short skill sets, fresh) → Chest → Triceps → Shoulders → Tendon. Biceps and back volume moved to Thursday; core moved to leg days. Long bike after strength. Tendon section is 5 min at end — do not skip.",
+    topNote: "YMCA only — KNR suspended until September. Chest and Triceps hypertrophy day (redistribution 2026-08). Sequence: Neutral-grip pull-ups (3×8 BW, fresh) → Chest → Triceps → Shoulders → Tendon. Biceps and back volume moved to Thursday; core moved to leg days. Long bike after strength. Tendon section is 5 min at end — do not skip.",
     tendon: [
       { id: "eccentric_lateral_raise_mon", name: "Eccentric Lateral Raise", sub: "Light DB · 4 sec lowering", note: "Supraspinatus protocol · 2 sets only · lower is slower · therapeutic not hypertrophy", def: [mk(8,5), mk(8,5)] },
     ],
     sections: [
       { h: "A — CHIN-UP SKILL BLOCK (first, fresh)", ex: [
-        { id:"chinups", name:"Chin-ups", sub:"Bodyweight · full ROM · 2 short sets · skill frequency", def:[mk(7,"BW"),mk(7,"BW")], note:"Dead hang start · 5–7 reps per set · stop 2 reps shy of failure · purpose is skill frequency, Thursday carries the volume · target 3×8–10 by September DEXA · weighted once 3×10 consistent" },
+        { id:"chinups", name:"Neutral-grip pull-ups", sub:"Neutral-grip pull-up · BW", def:[mk(8,"BW"),mk(8,"BW"),mk(8,"BW")], note:"Palms facing each other · 2–3 min rest · progress toward 3×12 · retain 1–2 reps in reserve" },
       ]},
       { h: "B — CHEST", ex: [
         { id:"chest_press_machine", name:"Chest Press", sub:"Technogym / machine", def:[mk(6,110),mk(6,110),mk(6,110)], note:"2-0-2 tempo · full ROM · 4–8 rep range · primary chest metric: target 135–145 lb by September" },
@@ -1086,7 +1086,7 @@ const PLAN = {
     ],
     sections: [
       { h: "Compound Pull — Fresh", ex: [
-        { id:"th10", name:"Chin-ups", sub:"Bodyweight · full ROM · do first while fresh", def:[mk(8,"BW"),mk(8,"BW"),mk(8,"BW")], note:"Dead hang start · volume day for chin-ups (Monday holds the 2-set skill block) · 3×7 PR confirmed 2026-05-27 · transition: replace 1 set/week with pronated pull-up grip · add weight via belt once 3×10 BW consistent" },
+        { id:"th10", name:"Wide pronated pull-ups", sub:"Wide pronated pull-up · BW", def:[mk(3,"BW"),mk(3,"BW"),mk(3,"BW"),mk(3,"BW"),mk(3,"BW")], note:"Palms forward · moderately wide grip · 3 min rest · progress toward 5×5 · retain 1–2 reps in reserve" },
         { id:"th11", name:"Hanging Leg Raises",              sub:"Pull-up bar · stay on bar immediately after chin-ups", def:[mk(10,"BW"),mk(10,"BW"),mk(10,"BW")], note:"Posterior pelvic tilt at top · no swing · 2-sec hold · direct rectus abdominis work for pelvic tilt control miles 10–13 · progress: 10 → 15 reps → add 2.5 lb ankle weight" },
       ]},
       { h: "Biceps — Fresh (before grip-limited back work)", ex: [
@@ -19135,7 +19135,7 @@ Romanian deadlift: 70 lb × 8r | Hamstring eccentric curl: 45 lb × 8r
 Key imbalances: chest/pull ratio 0.84×BW vs 1.07×BW; bicep/tricep e1RM ratio 1.52:1 (target 1.0–1.2:1)
 
 ACTIVE PROGRAM GOALS (May 2026 strength audit — chime in on these proactively)
-1. PULL-UPS: Chin-ups (supinated) at 3×6 unassisted — milestone achieved. Transitioning to pronated pull-ups: replace 1 chin-up set per week with 1 pull-up set (expect drop to 3–4 reps initially). Target: 3×6 pull-ups by July 2026. After that: progress reps to 3×10, then add 10 lb via belt.
+1. PULL-UPS: Monday neutral grip 3×8 BW toward 3×12; Thursday wide pronated 5×3 BW toward 5×5. Track grip-specific performance; historical grip unspecified.
 2. BIG STRONG ARMS: Triceps are the primary gap for arm size (65% of upper arm mass). Current bicep/tricep e1RM ratio is 1.52:1 — target 1.0–1.2:1. Three triceps exercises on Monday. Progress pulldown from 50 → 65–70 lb, overhead from 30 → 45–50 lb. Check in on triceps load progress during Monday sessions.
 3. UPPER BODY HYPERTROPHY AND DEFINITION: Priority — (a) chest press to 135–145 lb by September (current 110 lb; the chest is behind all other upper body metrics); (b) incline press to 110–120 lb for upper chest fullness; (c) shoulder press to 65–75 lb by September (new exercise, critical missing vertical push); (d) lateral raise to 22–25 lb for shoulder width and definition. Remind Andrés that chest is the lagging muscle group when Monday loads are reported.
 4. HALF MARATHON — Naperville Oct 18, 2026: Core and lower back endurance are the primary functional running gaps for miles 10–13. Hanging leg raises (Thu, after chin-ups) address anterior pelvic tilt control. Back extension (Fri, after RDL) addresses lumbar endurance under sustained load. RDL must progress from 70 lb → 110–120 lb by September. Flag if RDL load is not progressing.
@@ -19373,7 +19373,7 @@ function assembleTrainerContext({ sessions60, ocItems, tsbData, raceCalendar, li
     .join("\n") || "  None upcoming"
 
   const activeGoals = [
-    "  Pull-ups: transition from 3×7 chin-ups to pronated pull-ups; target 3×6 pull-ups by July 2026",
+    "  Pull-ups: Monday neutral grip 3×8 BW toward 3×12; Thursday wide pronated 5×3 BW toward 5×5",
     "  Chest: chest press 135–145 lb and incline press 110–120 lb by September",
     "  Shoulder press: progress 90 lb plate-loaded toward 130–140 lb by September",
     "  Posterior chain: RDL toward 110–120 lb by September for half marathon miles 10–13",
