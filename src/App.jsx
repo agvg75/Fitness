@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { PROG, CARDIO } from "./scheduleData.js"
+import { LOAD_BASES, inferLoadBasis, latestBodyweight, makeLoadMetadata, isVersionedLoad, effectiveEnteredLoad, volumeLoad, recordedSetCount, validLoadEntry, performedReps, exerciseCheckKey, buildLogSelection } from "./lib/strengthLoad.js"
 import { summarizeTimeBudget } from "./lib/timeBudgetSummary.js"
 import { calculateBanisterFromDailyTrimp } from "./lib/banisterTimeline.js"
 import { attachAcwrToTimeline } from "./lib/acwrTimeline.js"
@@ -1666,13 +1667,17 @@ function summarizeExercisePerformance(exercise, sessionEntry) {
   let maxE1rm = null
 
   setRows.forEach(row => {
-    const load = parseProgressionLoad(row?.load)
-    const reps = parseProgressionReps(row?.reps)
-    if (load != null) maxLoad = maxLoad == null ? load : Math.max(maxLoad, load)
+    const rawLoad = parseProgressionLoad(row?.load)
+    const load = effectiveEnteredLoad(exercise, row?.load, rawLoad)
+    const reps = isVersionedLoad(exercise) ? performedReps(row?.reps) : parseProgressionReps(row?.reps)
+    if (rawLoad != null && exercise?.load_basis !== "assisted") maxLoad = maxLoad == null ? rawLoad : Math.max(maxLoad, rawLoad)
     if (reps != null) maxReps = maxReps == null ? reps : Math.max(maxReps, reps)
     if (load != null && reps != null) {
-      totalVolume += load * reps
-      volumeValid = true
+      const count = isVersionedLoad(exercise) && setRows.length === 1 ? recordedSetCount(exercise) : 1
+      if (count != null) {
+        totalVolume += volumeLoad(exercise, load) * reps * count
+        volumeValid = true
+      }
       if (reps < 30) {
         const e1rm = load * (1 + reps / 30)
         maxE1rm = maxE1rm == null ? e1rm : Math.max(maxE1rm, e1rm)
@@ -2154,6 +2159,8 @@ function normalizeLoggedExercise(ex) {
   const notes = ex.notes ?? ""
   return {
     name, id, sets, reps, load, notes,
+    load_convention_version: ex.load_convention_version, load_basis: ex.load_basis,
+    bodyweight_lb: ex.bodyweight_lb, bodyweight_date: ex.bodyweight_date,
     // normalized comparison key: lowercased trimmed name, fallback to id
     key: String(name ?? id ?? "").trim().toLowerCase(),
   }
@@ -6869,7 +6876,7 @@ function MissedWorkSuggestionsPreview({ preview }) {
   )
 }
 
-function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, setSchedLog, readinessScore, latestHealthFit = null, ocItems = [], computedTSB = null, tsbV2Panel = null, progressionReadiness = "progress", progressionReasons = [], tendonStatus = { painScore: 0, stiffness: false, override: null }, scheduleFeedback = [], sleepRecords = [], setSleepRecords = () => {}, scheduleTarget = null, clearScheduleTarget = () => {}, ocConstraintState = null, canonicalSessions = [], formDecayPenalty = null, formDecayAccumulation = {}, tissueLoadIndex = {}, reportUpdateReloadSafety = () => {} }) {
+function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, setSchedLog, readinessScore, latestHealthFit = null, ocItems = [], computedTSB = null, tsbV2Panel = null, progressionReadiness = "progress", progressionReasons = [], tendonStatus = { painScore: 0, stiffness: false, override: null }, scheduleFeedback = [], sleepRecords = [], setSleepRecords = () => {}, biometricRecords = [], scheduleTarget = null, clearScheduleTarget = () => {}, ocConstraintState = null, canonicalSessions = [], formDecayPenalty = null, formDecayAccumulation = {}, tissueLoadIndex = {}, reportUpdateReloadSafety = () => {} }) {
   const safeScheduleFeedback = Array.isArray(scheduleFeedback) ? scheduleFeedback : []
   const isMobileLayout = useIsMobile()
   const [activeDay, setActiveDay] = useState(todayDayKey())
@@ -7042,7 +7049,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   }
   const [quickLog, setQuickLog] = useState(false)
   const [expandedCards, setExpandedCards] = useState({})
-  const [checkedExIds, setCheckedExIds] = useState(new Set())
+  const [showExcludedExercises, setShowExcludedExercises] = useState(false)
   const [timeBudgetMinutes, setTimeBudgetMinutes] = useState(75)
   const [timeBudgetSacrificeCardio, setTimeBudgetSacrificeCardio] = useState(false)
   const [timeBudgetNotice, setTimeBudgetNotice] = useState("")
@@ -7055,11 +7062,10 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     next.has(id) ? next.delete(id) : next.add(id)
     return next
   })
-  const toggleChecked = id => setCheckedExIds(prev => {
-    const next = new Set(prev)
-    next.has(id) ? next.delete(id) : next.add(id)
-    return next
-  })
+  const toggleChecked = id => {
+    const done = !isChecked(activeDay, "completed", id)
+    persistCheckedItems({...checkedItems, [checkKey(activeDay,"completed",id)]:done, ...(done ? {[checkKey(activeDay,"exercise",id)]:true} : {})})
+  }
   const [scheduleInfoOpen, setScheduleInfoOpen] = useState({ tendon: false })
   const logEntryRefs = useRef({})
   const updateExerciseTimeProfile = timing => {
@@ -7207,13 +7213,14 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
         // is present. A weight-only edit (load set, sets/reps untouched) is the
         // common gym case and must rehydrate, otherwise the field reverts to Rx.
         const hasEdit =
-          v.sets != null || v.reps != null || v.load != null ||
+          v.sets != null || v.reps != null || v.load != null || v.load_basis != null ||
           (typeof v.notes === "string" && v.notes.length > 0)
         if (hasEdit) {
           const merged = {}
           if (v.sets != null) merged.sets = v.sets
           if (v.reps != null) merged.reps = v.reps
           if (v.load != null) merged.load = v.load
+          if (v.load_basis != null) merged.load_basis = v.load_basis
           merged.notes = typeof v.notes === "string" ? v.notes : ""
           newFields[`${d}_${exId}`] = merged
           if (v.variant) newVariants[exId] = v.variant
@@ -7224,9 +7231,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     if (Object.keys(newVariants).length) setVariants(prev => ({ ...newVariants, ...prev }))
   }, [])
 
-  useEffect(() => {
-    if (!quickLog) setCheckedExIds(new Set())
-  }, [quickLog])
+  // Quick completion checkboxes are date-scoped and saved with the gym draft.
 
   const readScheduleKeyFromSupabase = async key => {
     if (!supabase || !session?.user?.id) return null
@@ -7654,6 +7659,9 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 
   const switchScheduleDay = useCallback((day) => {
     setActiveDay(day)
+    setShowExcludedExercises(false)
+    setPendingVenue(null)
+    setPendingChecked({})
     requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }))
   }, [])
 
@@ -7883,7 +7891,8 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
       sets: resolveEditableField(existing, "sets", rx.sets),
       reps: resolveEditableField(existing, "reps", rx.reps),
       load: resolveEditableField(existing, "load", rx.load),
-      notes: resolveEditableField(existing, "notes", "")
+      notes: resolveEditableField(existing, "notes", ""),
+      load_basis: existing.load_basis || null
     }
   }
 
@@ -7906,7 +7915,8 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           sets: v.sets,
           reps: v.reps,
           load: v.load,
-          notes: resolveEditableField(prev[k], "notes", "")
+          notes: resolveEditableField(prev[k], "notes", ""),
+          load_basis: null
         }
       }))
     }
@@ -7944,7 +7954,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   }, [activeDay, fields, variants])
 
   // ── Checked items ──────────────────────────────────────────────────────
-  const checkKey = (day, section, idx) => section === "cardio" && (!CARDIO[day] || CARDIO[day].noCardio) ? `${sessionDate}_${day}_${section}_${idx}` : `${day}_${section}_${idx}`
+  const checkKey = (day, section, idx) => ["exercise","completed"].includes(section) || (section === "cardio" && (!CARDIO[day] || CARDIO[day].noCardio)) ? exerciseCheckKey(sessionDate,day,section,idx) : `${day}_${section}_${idx}`
   const getDefaultCheckedState = (section, day) => {
     if (section === "warmup" || section === "stretch" || section === "core") return false
     if (section === "tendon") return false
@@ -7970,6 +7980,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     persistCheckedItems(next)
   }
 
+  const isLoggedExercise = (day, id) => (schedLog || []).some(entry => String(entry.date || entry.logged_at || "").slice(0,10) === sessionDate && (entry.exercises || []).some(ex => String(ex.exercise_id ?? ex.id) === String(id)))
   const getTendonEntries = day => tendonEntries[day]?.length
     ? tendonEntries[day]
     : getDefaultTendonWork(day)
@@ -8109,6 +8120,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
       sets: String(lastValues?.sets ?? entry?.default_sets ?? "3"),
       reps: String(lastValues?.reps ?? entry?.default_reps ?? "8-12"),
       load: String(lastValues?.load ?? entry?.default_load ?? ""),
+      load_basis: lastValues?.load_basis || null,
       notes: entry?.notes || "",
     }
     const updated = { ...customExercises, [day]: [...getCustomExercises(day).filter(e => e.id !== stableId || e.one_off_date !== sessionDate), newEx] }
@@ -8239,6 +8251,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
         sets: String(actual.sets ?? match.sets ?? match.prescribed?.sets ?? ""),
         reps: String(actual.reps ?? match.reps ?? match.prescribed?.reps ?? ""),
         load: String(actual.load ?? match.load ?? match.prescribed?.load ?? ""),
+        load_basis: isVersionedLoad(match) ? match.load_basis : null,
       }
     }
     return null
@@ -8266,6 +8279,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
       setCustomExF(day, ex.id, "sets", nextValues.sets)
       setCustomExF(day, ex.id, "reps", nextValues.reps)
       setCustomExF(day, ex.id, "load", nextValues.load)
+      if (nextValues.load_basis) setCustomExF(day, ex.id, "load_basis", nextValues.load_basis)
       return
     }
 
@@ -8278,6 +8292,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           sets: nextValues.sets,
           reps: nextValues.reps,
           load: nextValues.load,
+          ...(nextValues.load_basis ? {load_basis: nextValues.load_basis} : {}),
         }
       }
     })
@@ -8417,7 +8432,18 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
       } else if (draft.cardioEntries && typeof draft.cardioEntries === "object") setCardioEntries(draft.cardioEntries)
       if (draft.customExercises && typeof draft.customExercises === "object") setCustomExercises(draft.customExercises)
       if (draft.customItems && typeof draft.customItems === "object") setCustomItems(draft.customItems)
-      if (draft.checkedItems && typeof draft.checkedItems === "object") setCheckedItems(draft.checkedItems)
+      if (draft.checkedItems && typeof draft.checkedItems === "object") {
+        const migrated = {...draft.checkedItems}
+        // Preserve the existing active workout selection once, without applying it to future dates.
+        if (draft.sessionDate && draft.activeDay) for (const [key,value] of Object.entries(draft.checkedItems)) {
+          const prefix = `${draft.activeDay}_exercise_`
+          if (key.startsWith(prefix)) {
+            const nextKey = exerciseCheckKey(draft.sessionDate,draft.activeDay,"exercise",key.slice(prefix.length))
+            if (!Object.prototype.hasOwnProperty.call(migrated,nextKey)) migrated[nextKey] = value
+          }
+        }
+        setCheckedItems(migrated)
+      }
       if (draft.sessionRPE && typeof draft.sessionRPE === "object") setSessionRPE(draft.sessionRPE)
       if (draft.pendingChecked && typeof draft.pendingChecked === "object") setPendingChecked(draft.pendingChecked)
       if (typeof draft.pendingVenue === "string") setPendingVenue(draft.pendingVenue)
@@ -8488,12 +8514,14 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
       const ts = new Date(`${sessionDate}T${VENUE_TIMES[venue] || "12:00"}:00`).toISOString()
       const sessionTimingMap = pendingTimings?.[sessionDate] || {}
 
+    const bw = latestBodyweight(biometricRecords, sessionDate)
     const exercises = (prog.exercises || []).map(ex => {
       const vk = getVariant(ex.id)
       const rx = ex.variants[vk]
       const f = getF(day, ex.id)
       return {
         exercise_id: ex.id, exercise_name: ex.n, variant: vk, variant_name: rx.n,
+        ...makeLoadMetadata(f.load_basis || inferLoadBasis(ex.n, rx.n, f.load), bw),
         prescribed: { sets: rx.sets, reps: rx.reps, load: rx.load },
         actual: {
           sets: resolveEditableField(f, "sets", rx.sets),
@@ -8509,6 +8537,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
       const stableId = resolveStableCustomExerciseId(e.id, e.n, customExerciseRegistry)
       return {
         exercise_id: stableId, exercise_name: e.n, variant: "custom", variant_name: e.n,
+        ...makeLoadMetadata(e.load_basis || inferLoadBasis(e.n, "", e.load), bw),
         prescribed: { sets: e.sets, reps: e.reps, load: e.load },
         actual: { sets: e.sets, reps: e.reps, load: e.load },
         timing: sessionTimingMap[stableId] || null,
@@ -8520,6 +8549,11 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 
     const filteredExercises = checkedIds != null ? exercises.filter(ex => checkedIds.has(ex.exercise_id)) : exercises
     const filteredCustomExs = checkedIds != null ? customExs.filter(ex => checkedIds.has(ex.exercise_id)) : customExs
+    const invalidLoad = [...filteredExercises, ...filteredCustomExs].find(ex => !validLoadEntry(ex) || recordedSetCount(ex) == null)
+    if (invalidLoad) {
+      const message = "Check weight convention, load and set count for " + invalidLoad.exercise_name + "."
+      setLogCommitError(message); showToast(message, 5000); return false
+    }
     const uncalibrated = filteredExercises.find(ex => SWIPE_VARIANTS[ex.exercise_id]?.some(([key]) => key === ex.variant) && !isSwipeLoad(ex.actual?.load, ex.variant))
     if (uncalibrated) {
       const message = "Enter actual load (lb, or band description) for " + uncalibrated.variant_name + " before logging."
@@ -8651,19 +8685,10 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
         form_decay_alerts,
       },
       data: Object.fromEntries(filteredExercises.map(ex => {
-        // If the program exercise has a full def array (_def), use it as the per-set record
-        // so SchLogView can display each set. Fall back to a single {r,w} pair.
-        const progEx = prog.exercises?.find(e => e.id === ex.exercise_id)
         const userReps = ex.actual.reps
         const userLoad = ex.actual.load
-        const hasUserEntry = (userReps != null && userReps !== "" && userReps !== "—") ||
-          (userLoad != null && userLoad !== "" && userLoad !== "—")
-        const sets = progEx?._def?.length
-          ? progEx._def.map(s => ({
-              r: hasUserEntry ? (userReps ?? s.r) : s.r,
-              w: hasUserEntry ? (userLoad ?? s.w) : s.w,
-            }))
-          : [{ r: userReps, w: userLoad }]
+        const count = recordedSetCount(ex)
+        const sets = Array.from({length: count ?? 0}, () => ({r: userReps, w: userLoad}))
         return [ex.exercise_id, sets]
       })),
     }
@@ -8765,7 +8790,8 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
 
   const undoSession = async (venue) => {
     const day = activeDay
-    const entry = savedEntries[day]?.[venue]
+    const inMemory = savedEntries[day]?.[venue]
+    const entry = inMemory?.date === sessionDate ? inMemory : (schedLog || []).find(e => e.date === sessionDate && e.day === day && e.venue === venue && e.source === "LIFT Schedule Tab")
     if (!entry) return
     const currentLog = await loadScheduleLogForMutation(schedLog)
     const newLog = currentLog.filter(e => e.id !== entry.id)
@@ -9113,7 +9139,8 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     const f = isCustom ? ex : getF(day, ex.id)
     const chg = isCustom ? false : isChanged(day, ex.id)
     const includedInLog = isChecked(day, "exercise", ex.id)
-    const quickChecked = checkedExIds.has(ex.id)
+    const alreadyLogged = isLoggedExercise(day, ex.id)
+    const quickChecked = alreadyLogged || isChecked(day, "completed", ex.id)
     const quickExpanded = !!expandedCards[ex.id]
     const missedPriority = !isCustom ? missedWorkPreview?.priority_markers?.[ex.id] : null
     const collapsed = quickLog ? !quickExpanded : (expandedCards[cardKey] == null ? isMobileLayout : !expandedCards[cardKey])
@@ -9152,6 +9179,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     const displaySets = resolveEditableField(f, "sets", v?.sets)
     const displayReps = resolveEditableField(f, "reps", v?.reps)
     const displayLoad = resolveEditableField(f, "load", v?.load)
+    const loadBasis = f.load_basis || inferLoadBasis(ex.n, isCustom ? "" : v?.n, displayLoad)
     const displaySummary = `${displaySets || "—"}×${displayReps || "—"} @ ${displayLoad || "—"}`
     const launchExerciseTimer = e => {
       e.stopPropagation()
@@ -9229,8 +9257,10 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           <div style={{ display: "flex", gap: 8, marginBottom: 6 }}>
             {fieldInput("Sets", "sets", v?.sets)}
             {fieldInput("Reps", "reps", v?.reps)}
-            {fieldInput(v?.swipeAlternative ? (vk.endsWith("_band") ? "Band (e.g. light band)" : "Load (lb)") : "Load", "load", v?.load)}
+            {fieldInput(LOAD_BASES[loadBasis] || "Load", "load", v?.load)}
           </div>
+          <label style={{display:"block",fontSize:11,color:"#aab4c2",marginBottom:6}}>Weight convention <select aria-label={"Weight convention for " + ex.n} value={loadBasis} onChange={e => isCustom ? setCustomExF(day,ex.id,"load_basis",e.target.value) : setF(day,ex.id,"load_basis",e.target.value)} style={{maxWidth:"100%",background:"#111",color:"#e8e8e8",fontSize:12,padding:4,borderRadius:4}}>{Object.entries(LOAD_BASES).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+          {["per_hand","per_side"].includes(loadBasis) && <div style={{fontSize:10,color:"#aab4c2"}}>Enter one weight and reps per arm/side; volume counts both. Choose one side only when appropriate.</div>}
           {v?.note && <div style={{ fontSize: 11, color: "#555", lineHeight: 1.4, paddingTop: 5, borderTop: "1px solid #1a1a1a", marginBottom: 4 }}>{v.note}</div>}
           {!isCustom && injuryTag(getInjuryNote(
             ex.fi === "shoulder" ? ["Shoulder"] : ex.fi === "toe" ? ["Toe", "Ankle"] : null
@@ -9255,15 +9285,12 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
     return (
       <div key={ex.id} data-gym-item="strength" style={{ marginTop: 10, border: `0.5px solid ${chg ? "#d97706" : "#1e1e1e"}`, borderRadius: 7, overflow: "hidden", opacity: includedInLog ? 1 : 0.92, position: quickLog ? "relative" : "static" }}>
         {quickLog ? (
-          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 12px", borderBottom: "1px solid #0d0e1c", minHeight: 40, background: checkedExIds?.has(ex.id) ? "rgba(74,158,232,0.06)" : "transparent" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 12px", borderBottom: "1px solid #0d0e1c", minHeight: 40, background: quickChecked ? "rgba(74,158,232,0.06)" : "transparent" }}>
             <input
               type="checkbox"
               checked={quickChecked}
-              onChange={() => setCheckedExIds(prev => {
-                const next = new Set(prev)
-                next.has(ex.id) ? next.delete(ex.id) : next.add(ex.id)
-                return next
-              })}
+              disabled={alreadyLogged}
+              onChange={() => toggleChecked(ex.id)}
               style={{ width: 15, height: 15, cursor: "pointer", flexShrink: 0, accentColor: "#4a9ee8" }}
             />
             <span
@@ -9306,7 +9333,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                 onClick={e => e.stopPropagation()}
                 style={{ accentColor: "#4a9ee8", width: 14, height: 14, cursor: "pointer" }}
               />
-              <span style={{ fontSize: 13, fontWeight: 600, color: "#d8d8d8" }}>{ex.n}</span><span data-gym-rx="" style={{display:"none",fontSize:13,fontWeight:700,color:"#bae6fd"}}>{displaySummary}</span>
+              <span style={{ fontSize: 13, fontWeight: 600, color: "#d8d8d8", textDecoration: quickChecked ? "line-through" : "none" }}>{ex.n}</span>{quickChecked && <span style={{fontSize:10,color:"#4ade80"}}>{alreadyLogged ? "Logged" : "Done"}</span>}<span data-gym-rx="" style={{display:"none",fontSize:13,fontWeight:700,color:"#bae6fd"}}>{displaySummary}</span>
               <button
                 onClick={launchExerciseTimer}
                 title="Timer for this exercise"
@@ -9709,6 +9736,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
   const logBar = () => {
     const day = activeDay
     const saved = Object.fromEntries(Object.entries(savedEntries[day] || {}).filter(([, entry]) => entry?.date === sessionDate))
+    for (const entry of (schedLog || [])) if (entry.date === sessionDate && entry.day === day && entry.source === "LIFT Schedule Tab" && !saved[entry.venue]) saved[entry.venue] = entry
     const venues = isSplitDay ? ["ymca", "knr"] : ["ymca"]
 
     return (
@@ -9733,6 +9761,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
               style={{ padding: "4px 10px", border: "0.5px solid #252525", borderRadius: 5, fontSize: 11, color: "#666", background: "transparent", cursor: "pointer", fontFamily: "inherit" }}>Today</button>
           )}
         </div>
+        <details style={{marginBottom:10,color:"#94a3b8",fontSize:12}}><summary style={{cursor:"pointer"}}>Sleep logging (optional)</summary>
         <div style={{ marginTop: 12, padding: "10px 14px", background: "#0a0a12", border: "0.5px solid #1e1e2e", borderRadius: 8 }}>
           <div style={{ fontSize: 10, fontWeight: 700, color: "#7F77DD", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 8 }}>
             Log Sleep
@@ -9815,6 +9844,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           )
         })()}
 
+        </details>
         {justUndone && (
           <div style={{ padding: "10px 14px", background: "rgba(153,60,29,0.15)", border: "0.5px solid #993C1D", borderRadius: 8, marginBottom: 8 }}>
             <div style={{ fontSize: 13, fontWeight: 600, color: "#ef4444" }}>Session removed</div>
@@ -9851,10 +9881,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                     style={{ flex: 1, padding: 10, background: "transparent", color: "#888", border: "0.5px solid #333", borderRadius: 7, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>
                     Undo save
                   </button>
-                  <button onClick={() => logSession(venue)}
-                    style={{ flex: 1, padding: 10, background: "#185FA5", color: "#fff", border: "none", borderRadius: 7, fontSize: 13, fontWeight: 600, cursor: "pointer", fontFamily: "inherit" }}>
-                    Re-log
-                  </button>
+                  <span style={{flex:1,fontSize:11,color:"#94a3b8",alignSelf:"center"}}>Undo before re-logging to avoid a duplicate.</span>
                 </div>
               </div>
             )
@@ -9897,7 +9924,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                     Strength {selectedExerciseCount} included{skippedExerciseCount ? ` · ${skippedExerciseCount} skipped` : ""} · Warm-up {selectedWarmupCount} · Tendon {selectedTendonCount} · Cardio {selectedCardioCount}
                   </div>
                 </div>
-                {omittedPrescribedExercises.length > 0 && (
+                {showExcludedExercises && omittedPrescribedExercises.length > 0 && (
                   <div style={{ marginBottom: 12, padding: "10px", background: "#11110d", border: "1px solid #34301d", borderRadius: 7 }}>
                     <div style={{ fontSize: 12, fontWeight: 700, color: "#d6c98a", marginBottom: 3 }}>
                       {omittedPrescribedExercises.length} prescribed {omittedPrescribedExercises.length === 1 ? "exercise was" : "exercises were"} not included
@@ -9945,6 +9972,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                     })}
                   </div>
                 )}
+                <button type="button" onClick={() => setShowExcludedExercises(v => !v)} style={{background:"transparent",color:"#94a3b8",border:"1px solid #333",borderRadius:5,padding:5,fontSize:11}}>{showExcludedExercises ? "Hide unselected" : "Show unselected"}</button>
                 {grouped.map(group => (
                   <div key={group.groupLabel || "all"}>
                     {group.groupLabel && (
@@ -9952,15 +9980,16 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                         {group.groupLabel}
                       </div>
                     )}
-                    {group.items.map(ex => (
+                    {group.items.filter(ex => showExcludedExercises || pendingChecked[ex.id] === true).map(ex => (
                       <label key={ex.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 0", cursor: "pointer", fontSize: 13, color: "#ccc" }}>
                         <input
                           type="checkbox"
-                          checked={pendingChecked[ex.id] ?? true}
+                          checked={pendingChecked[ex.id] === true && !isLoggedExercise(day,ex.id)}
+                          disabled={isLoggedExercise(day,ex.id)}
                           onChange={e => setPendingChecked(prev => ({ ...prev, [ex.id]: e.target.checked }))}
                           style={{ accentColor: "#4a9ee8", width: 14, height: 14, cursor: "pointer" }}
                         />
-                        {ex.name}
+                        {ex.name}{isLoggedExercise(day,ex.id) && <span style={{color:"#4ade80",fontSize:10}}>Already logged</span>}
                       </label>
                     ))}
                   </div>
@@ -9988,7 +10017,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                   <button
                     disabled={isCommitting}
                     onClick={async () => {
-                    const checkedIds = new Set(Object.keys(pendingChecked).filter(id => pendingChecked[id]))
+                    const checkedIds = new Set(Object.keys(pendingChecked).filter(id => pendingChecked[id] && !isLoggedExercise(day,id)))
                     await logSession(venue, checkedIds)
                   }}
                     style={{ flex: 1, padding: 10, background: venue === "knr" ? "#0F6E56" : "#185FA5", color: "#fff", border: "none", borderRadius: 7, fontSize: 13, fontWeight: 600, cursor: isCommitting ? "wait" : "pointer", fontFamily: "inherit", opacity: isCommitting ? 0.7 : 1 }}>
@@ -10012,14 +10041,9 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                 ...(prog.exercises || []).map(ex => ({ id: ex.id, venue: ex.venue || null })),
                 ...getRenderableCustomExercises(day).map(e => ({ id: e.id, venue: null }))
               ]
-              const isYmca = venue === "ymca"
-              const budgetOverride = timeBudgetChecklistOverrides[day] || null
-              setPendingChecked(Object.fromEntries(allExs.map(ex => [
-                ex.id,
-                Object.prototype.hasOwnProperty.call(budgetOverride || {}, ex.id)
-                  ? !!budgetOverride[ex.id]
-                  : (isChecked(day, "exercise", ex.id) && (ex.venue == null || (isYmca ? ex.venue === "YMCA" : ex.venue === "KNR")))
-              ])))
+              const completionMode = quickLog || allExs.some(ex => Object.prototype.hasOwnProperty.call(checkedItems,checkKey(day,"completed",ex.id)))
+              setPendingChecked(buildLogSelection(allExs,{selected:id=>isChecked(day,"exercise",id),completed:id=>isChecked(day,"completed",id),logged:id=>isLoggedExercise(day,id),completionMode,venue}))
+              setShowExcludedExercises(false)
               setPendingOmissionDispositions({})
               setPendingVenue(venue)
             }}
@@ -10142,12 +10166,13 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
       ...timeBudgetPlan.conditional.map(item => [item.ex.id, false]),
     ])
     setTimeBudgetChecklistOverrides(prev => ({ ...prev, [activeDay]: nextSelection }))
+    persistCheckedItems({...checkedItems, ...Object.fromEntries(Object.entries(nextSelection).map(([id, selected]) => [checkKey(activeDay,"exercise",id),selected]))})
     setAppliedTimeBudgetByDay(prev => ({
       ...prev,
       [activeDay]: { minutes: Math.max(0, Math.min(240, Number(timeBudgetMinutes) || 0)), sacrificeCardio: timeBudgetSacrificeCardio }
     }))
     if (pendingVenue) {
-      setPendingChecked(prev => ({ ...prev, ...nextSelection }))
+      setPendingChecked(prev => ({ ...prev, ...Object.fromEntries(Object.entries(nextSelection).map(([id,selected])=>[id,selected && !isLoggedExercise(activeDay,id) && (!quickLog || isChecked(activeDay,"completed",id))])) }))
     }
   }
 
@@ -10194,7 +10219,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           </div>
         </div>
       )}
-      <DailyReadinessPanel readinessScore={readinessScore} latestHealthFit={latestHealthFit} ocItems={ocItems} computedTSB={computedTSB} tsbV2Panel={tsbV2Panel} sleepRecords={sleepRecords} formDecayPenalty={formDecayPenalty} tissueLoadIndex={tissueLoadIndex} />
+      <DailyReadinessPanel readinessScore={readinessScore} latestHealthFit={latestHealthFit} ocItems={ocItems} computedTSB={computedTSB} tsbV2Panel={tsbV2Panel} sleepRecords={[]} formDecayPenalty={formDecayPenalty} tissueLoadIndex={tissueLoadIndex} />
       <ScheduleMismatchDiagnostics
         report={scheduleMismatchReport}
         onOpenEntry={openDiagnosticEntry}
@@ -10612,11 +10637,12 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
           {hasMainProgram && (
             <div style={{ border: "0.5px solid #1a1a1a", borderRadius: 8, marginBottom: 10, overflow: "visible" }}>
               {secHdr("main", prog.exercises?.length ? "Main Program" : "Unscheduled strength", "#185FA5", `${prog.exercises?.filter(ex => isChecked(activeDay, "exercise", ex.id)).length || 0}/${prog.exercises?.length || 0} selected`)}
-              {openSections.main && (prog.exercises?.length || 0) > 0 && (
+              {openSections.main && ((prog.exercises?.length || 0) > 0 || getRenderableCustomExercises(activeDay).length > 0) && (
                 <div style={{ display: "flex", gap: 8, padding: "4px 14px 0", alignItems: "center" }}>
                   <button onClick={() => setReorderMode(m => !m)} style={{ background: reorderMode ? "#185FA5" : "none", border: "1px solid #2a2d45", borderRadius: 4, color: reorderMode ? "#fff" : "#94a3b8", fontSize: 11, cursor: "pointer", padding: "4px 10px", fontWeight: 700 }}>
                     {reorderMode ? "Done reordering" : "Reorder exercises"}
                   </button>
+                  <button type="button" onClick={() => setShowExcludedExercises(v => !v)} style={{background:"transparent",color:"#94a3b8",border:"1px solid #333",borderRadius:5,padding:5,fontSize:11}}>{showExcludedExercises ? "Hide unselected" : "Show unselected"}</button>
                   {reorderMode && exerciseOrder?.[activeDay] && (
                     <button onClick={() => { const next = { ...exerciseOrder }; delete next[activeDay]; saveExerciseOrder(next) }} style={{ background: "none", border: "1px solid #2a2d45", borderRadius: 4, color: "#ef4444", fontSize: 11, cursor: "pointer", padding: "4px 10px" }}>
                       Reset to default
@@ -10638,6 +10664,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                         saveExerciseOrder({ ...exerciseOrder, [activeDay]: next })
                       }
                       return prog.exercises.map((ex, idx) => {
+                        if (!reorderMode && !showExcludedExercises && !isChecked(activeDay,"exercise",ex.id) && !isLoggedExercise(activeDay,ex.id)) return null
                         const showSH = ex._sectionH && ex._sectionH !== lastSH
                         lastSH = ex._sectionH || lastSH
                         return (
@@ -10662,7 +10689,7 @@ function TabSchedule({ storedWorkouts, setStoredWorkouts, session, schedLog, set
                       Custom / one-off
                     </div>
                   )}
-                  {getRenderableCustomExercises(activeDay).map(ex => (
+                  {getRenderableCustomExercises(activeDay).filter(ex => showExcludedExercises || isChecked(activeDay,"exercise",ex.id) || isLoggedExercise(activeDay,ex.id)).map(ex => (
                     <React.Fragment key={ex.id}>
                       {exCard(ex, activeDay, true)}
                       {renderProgramPrompt(ex, activeDay)}
@@ -11768,16 +11795,18 @@ function ProgressTab({ progressionState, schedLog, workouts = [], vo2ProxyData =
             const rawLoad = set.weight ?? set.load ?? set.w
             const rawReps = set.reps ?? set.r
             const loadStr = String(rawLoad ?? "").trim().toUpperCase()
-            const weight = loadStr === "BW" || loadStr === "BODYWEIGHT" || loadStr === "—"
-              ? BW_LB
-              : parseFloat(rawLoad)
-            if (!Number.isFinite(weight) || weight <= 0) continue
+            const legacyWeight = loadStr === "BW" || loadStr === "BODYWEIGHT" || loadStr === "—" ? BW_LB : parseFloat(rawLoad)
+            const weight = effectiveEnteredLoad(ex, rawLoad, legacyWeight)
+            const modern = isVersionedLoad(ex)
             const repsStr = String(rawReps ?? "").trim()
             const isTimeBased = /^\d+s$/i.test(repsStr)
-            const reps = isTimeBased ? null : parseFloat(rawReps)
-            if (isTimeBased) totalTimeSec += parseInt(repsStr, 10) || 0
-            const effectiveReps = Number.isFinite(reps) && reps > 0 ? reps : 1
-            totalVolume += weight * effectiveReps
+            const count = modern && !(Array.isArray(dataEntry) && dataEntry.length) && !Array.isArray(ex.sets) ? recordedSetCount(ex) : 1
+            if (modern && isTimeBased) totalTimeSec += (parseInt(repsStr,10)||0) * (count ?? 0)
+            if (!Number.isFinite(weight) || weight <= 0) continue
+            const reps = modern ? performedReps(rawReps) : isTimeBased ? null : parseFloat(rawReps)
+            if (!modern && isTimeBased) totalTimeSec += parseInt(repsStr, 10) || 0
+            const effectiveReps = Number.isFinite(reps) && reps > 0 ? reps : modern ? null : 1
+            if (effectiveReps != null) totalVolume += volumeLoad(ex, weight) * effectiveReps * (count ?? 0)
             if (!isTimeBased && Number.isFinite(reps) && reps > 0 && reps <= 15) {
               const e1rm = Math.round(weight * (1 + reps / 30))
               if (maxE1rm === null || e1rm > maxE1rm) maxE1rm = e1rm
@@ -12116,10 +12145,10 @@ function ProgressTab({ progressionState, schedLog, workouts = [], vo2ProxyData =
 
       ;(entry.exercises || []).forEach(exercise => {
         const actual = exercise?.actual || {}
-        const load = parseFloat(actual.load || 0)
-        const reps = parseFloat(actual.reps || 0)
-        const sets = parseFloat(actual.sets || 1)
-        if (!load || load <= 0 || !reps || reps <= 0) return
+        const load = volumeLoad(exercise, effectiveEnteredLoad(exercise, actual.load, parseFloat(actual.load || 0)))
+        const reps = isVersionedLoad(exercise) ? performedReps(actual.reps) : parseFloat(actual.reps || 0)
+        const sets = isVersionedLoad(exercise) ? recordedSetCount(exercise) : parseFloat(actual.sets || 1)
+        if (!load || load <= 0 || !reps || reps <= 0 || (isVersionedLoad(exercise) && !sets)) return
         const resolvedId = resolveStableCustomExerciseId(exercise.exercise_id, exercise.exercise_name, customRegistry)
         const movementPattern = movementPatternById[String(resolvedId)] || ""
         const group = getGroup(movementPattern)
@@ -12322,7 +12351,7 @@ function ProgressTab({ progressionState, schedLog, workouts = [], vo2ProxyData =
             <div style={{ fontFamily: "IBM Plex Mono", fontSize: 10, letterSpacing: "0.12em", textTransform: "uppercase", color: "#8fa8d8", marginBottom: 8 }}>
               Progressive Overload Engine - Methodology
             </div>
-            <div><span style={{ color: "#d4d8e8", fontWeight: 700 }}>Volume Load</span> Each session&apos;s volume is computed as Sets x Reps x Load (lb) per exercise. Bodyweight-only exercises are excluded (no numeric load to track).</div>
+            <div><span style={{ color: "#d4d8e8", fontWeight: 700 }}>Volume Load</span> Each session&apos;s volume is computed as Sets x Reps x Load (lb) per exercise. New entries use their saved weight convention; paired weights count both sides. Pull-ups use the saved measured bodyweight when available. Historical entries retain the previous calculations.</div>
             <div><span style={{ color: "#d4d8e8", fontWeight: 700 }}>Indexed Volume (% of Baseline)</span> Each muscle group&apos;s weekly volume is expressed as a percentage of its own month-1 baseline (average of the first 4 weeks with data for that group). This puts all groups on the same scale regardless of absolute load differences. A value of 150% means you are doing 50% more volume than your starting baseline.</div>
             <div><span style={{ color: "#d4d8e8", fontWeight: 700 }}>3-Week Rolling Average</span> Weekly totals are smoothed with a centered 3-week rolling average to reduce session-to-session noise. The most recent week uses a trailing average.</div>
             <div><span style={{ color: "#d4d8e8", fontWeight: 700 }}>Staleness Threshold</span> Compound movements (upper pull, upper push, lower push, posterior chain): flagged after 3 consecutive sessions at the same load. Isolation and accessory movements: flagged after 4 consecutive sessions.</div>
@@ -12994,16 +13023,18 @@ if (w.category === "Strength") {
             const rawLoad = set.weight ?? set.load ?? set.w
             const rawReps = set.reps ?? set.r
             const loadStr = String(rawLoad ?? "").trim().toUpperCase()
-            const weight = loadStr === "BW" || loadStr === "BODYWEIGHT" || loadStr === "—"
-              ? BW_LB
-              : parseFloat(rawLoad)
-            if (!Number.isFinite(weight) || weight <= 0) continue
+            const legacyWeight = loadStr === "BW" || loadStr === "BODYWEIGHT" || loadStr === "—" ? BW_LB : parseFloat(rawLoad)
+            const weight = effectiveEnteredLoad(ex, rawLoad, legacyWeight)
+            const modern = isVersionedLoad(ex)
             const repsStr = String(rawReps ?? "").trim()
             const isTimeBased = /^\d+s$/i.test(repsStr)
-            const reps = isTimeBased ? null : parseFloat(rawReps)
-            if (isTimeBased) totalTimeSec += parseInt(repsStr, 10) || 0
-            const effectiveReps = Number.isFinite(reps) && reps > 0 ? reps : 1
-            totalVolume += weight * effectiveReps
+            const count = modern && !(Array.isArray(dataEntry) && dataEntry.length) && !Array.isArray(ex.sets) ? recordedSetCount(ex) : 1
+            if (modern && isTimeBased) totalTimeSec += (parseInt(repsStr,10)||0) * (count ?? 0)
+            if (!Number.isFinite(weight) || weight <= 0) continue
+            const reps = modern ? performedReps(rawReps) : isTimeBased ? null : parseFloat(rawReps)
+            if (!modern && isTimeBased) totalTimeSec += parseInt(repsStr, 10) || 0
+            const effectiveReps = Number.isFinite(reps) && reps > 0 ? reps : modern ? null : 1
+            if (effectiveReps != null) totalVolume += volumeLoad(ex, weight) * effectiveReps * (count ?? 0)
             if (!isTimeBased && Number.isFinite(reps) && reps > 0 && reps <= 15) {
               const e1rm = Math.round(weight * (1 + reps / 30))
               if (maxE1rm === null || e1rm > maxE1rm) maxE1rm = e1rm
@@ -27444,7 +27475,8 @@ const overviewExplainButton = (key) => (
       sets,
       reps,
       load,
-      notes: "Logged via LIFT Trainer"
+      notes: "Logged via LIFT Trainer",
+      ...makeLoadMetadata(inferLoadBasis(exerciseName,"",load),latestBodyweight(biometricRecords,dateStr))
     }
 
     const logEntry = {
@@ -27498,7 +27530,7 @@ const overviewExplainButton = (key) => (
     } catch (e) {
       console.warn("[Trainer] Exercise log error", e)
     }
-  }, [session, supabase])
+  }, [session, supabase, biometricRecords])
 
   const trainerLogRun = React.useCallback(async ({ dist, dur, score, notes }) => {
     const today = new Date()
@@ -30692,6 +30724,7 @@ return (
     scheduleFeedback={Array.isArray(adaptiveTrainingState?.feedback) ? adaptiveTrainingState.feedback : []}
     sleepRecords={sleepRecords}
     setSleepRecords={setSleepRecords}
+    biometricRecords={biometricRecords}
     scheduleTarget={scheduleTarget}
     clearScheduleTarget={() => setScheduleTarget(null)}
     canonicalSessions={unifiedCanonicalSessions}
