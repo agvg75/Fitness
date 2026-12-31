@@ -158679,11 +158679,11 @@
         "elevation_m": null,
         "workout_type": "Strength Training",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-12-31T13:07:36.951Z"
+        "synced_at": "2026-12-31T14:07:37.698Z"
       },
       "overlap_summary": null,
       "created_at": "2026-12-18T14:07:33.284003+00:00",
-      "updated_at": "2026-12-31T13:07:36.998645+00:00",
+      "updated_at": "2026-12-31T14:07:37.840253+00:00",
       "avg_hr": 90,
       "trimp": 37
     },
@@ -158715,11 +158715,11 @@
         "elevation_m": 257.35,
         "workout_type": "Outdoor Running",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-12-31T13:07:35.915Z"
+        "synced_at": "2026-12-31T14:07:36.459Z"
       },
       "overlap_summary": null,
       "created_at": "2026-12-21T00:07:33.668987+00:00",
-      "updated_at": "2026-12-31T13:07:36.037367+00:00",
+      "updated_at": "2026-12-31T14:07:36.689298+00:00",
       "avg_hr": 155,
       "trimp": 51
     },
@@ -158751,11 +158751,11 @@
         "elevation_m": null,
         "workout_type": "Strength Training",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-12-31T13:07:34.795Z"
+        "synced_at": "2026-12-31T14:07:35.201Z"
       },
       "overlap_summary": null,
       "created_at": "2026-12-21T14:07:33.335238+00:00",
-      "updated_at": "2026-12-31T13:07:34.977074+00:00",
+      "updated_at": "2026-12-31T14:07:35.275929+00:00",
       "avg_hr": 94,
       "trimp": 40
     },
@@ -158787,11 +158787,11 @@
         "elevation_m": 0.007,
         "workout_type": "Outdoor Walking",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2026-12-31T13:07:32.840Z"
+        "synced_at": "2026-12-31T14:07:33.438Z"
       },
       "overlap_summary": null,
       "created_at": "2026-12-27T02:07:33.615593+00:00",
-      "updated_at": "2026-12-31T13:07:33.645079+00:00",
+      "updated_at": "2026-12-31T14:07:34.221893+00:00",
       "avg_hr": 90,
       "trimp": 21
     }
