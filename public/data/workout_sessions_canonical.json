@@ -158715,11 +158715,11 @@
         "elevation_m": 257.35,
         "workout_type": "Outdoor Running",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2027-01-02T01:07:36.172Z"
+        "synced_at": "2027-01-02T02:07:36.680Z"
       },
       "overlap_summary": null,
       "created_at": "2026-12-21T00:07:33.668987+00:00",
-      "updated_at": "2027-01-02T01:07:36.26173+00:00",
+      "updated_at": "2027-01-02T02:07:36.822665+00:00",
       "avg_hr": 155,
       "trimp": 51
     },
@@ -158751,11 +158751,11 @@
         "elevation_m": null,
         "workout_type": "Strength Training",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2027-01-02T01:07:34.931Z"
+        "synced_at": "2027-01-02T02:07:35.576Z"
       },
       "overlap_summary": null,
       "created_at": "2026-12-21T14:07:33.335238+00:00",
-      "updated_at": "2027-01-02T01:07:35.213285+00:00",
+      "updated_at": "2027-01-02T02:07:35.763592+00:00",
       "avg_hr": 94,
       "trimp": 40
     },
@@ -158787,13 +158787,49 @@
         "elevation_m": 0.007,
         "workout_type": "Outdoor Walking",
         "source_device": "Andres’s Apple Watch",
-        "synced_at": "2027-01-02T01:07:32.866Z"
+        "synced_at": "2027-01-02T02:07:34.590Z"
       },
       "overlap_summary": null,
       "created_at": "2026-12-27T02:07:33.615593+00:00",
-      "updated_at": "2027-01-02T01:07:33.844476+00:00",
+      "updated_at": "2027-01-02T02:07:34.690288+00:00",
       "avg_hr": 90,
       "trimp": 21
+    },
+    {
+      "id": "432f6988-658e-40ce-8592-698d3eff81c1",
+      "session_id": "healthfit_20270101_210529_strength",
+      "user_id": "9ec703fb-9e9e-4a57-a365-6222b1a822f5",
+      "start_date": "2027-01-01T21:05:29.000Z",
+      "end_date": "2027-01-01T21:08:34.000Z",
+      "duration_min": 3,
+      "canonical_type": "strength",
+      "match_confidence": "1",
+      "relationship": "single",
+      "sources": [
+        {
+          "type": "healthfit",
+          "activity": "Functional Strength Training",
+          "device": "Andres’s Apple Watch",
+          "file": "2027-01-01-210529-Functional Strength Training-Andres’s Apple Watch.csv"
+        }
+      ],
+      "preferred_metrics": {
+        "avg_hr": 80,
+        "max_hr": 84,
+        "distance_mi": null,
+        "distance_km": null,
+        "calories": null,
+        "vo2_max": null,
+        "elevation_m": null,
+        "workout_type": "Functional Strength Training",
+        "source_device": "Andres’s Apple Watch",
+        "synced_at": "2027-01-02T02:07:32.566Z"
+      },
+      "overlap_summary": null,
+      "created_at": "2027-01-02T02:07:33.333367+00:00",
+      "updated_at": "2027-01-02T02:07:33.333367+00:00",
+      "avg_hr": 80,
+      "trimp": 2
     }
   ]
 }
